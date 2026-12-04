@@ -1,21 +1,26 @@
 /**
- * Studio PBR materials, Z-up PMREM softbox IBL, and 3-point lighting for
- * Unitree G1 models, aligned with `ImChong/ImChong.github.io#140` and
- * `ImChong/Robot_Learning_Sim2Sim_Online`.
+ * Unified 3D studio visual system (Z-up, Three.js r177), aligned with
+ * `ImChong/Robot_Learning_Sim2Sim_Online` (PR #193 & PR #197) and
+ * `ImChong/ImChong.github.io#140`.
  *
- * Kept pure (Three.js + types only, no Vue/DOM runtime imports) so unit tests
- * can exercise part classification and material setup directly in Node.
+ * Provides:
+ * - Dark (Proposal B: charcoal dot-matrix) & Light (Proposal D warm paper + B dot-matrix) themes
+ * - Seamless `SkyDome` + `FogExp2` horizon matching
+ * - Z-up PMREM 4-softbox IBL + 2048px anchor-tracking 3-point studio lighting
+ * - Distance-faded planar `Reflector` dot-matrix floor with 2m tile snapping
+ * - Universal robot part classification & BVH skeleton PBR specs
+ *
+ * Kept pure (Three.js + types only, no Vue/DOM runtime required in Node tests).
  */
 
 import * as THREE from 'three';
 import type { AppTheme } from '@/composables/useAppTheme';
 import type { RobotModel } from './runtime';
+import { Reflector } from '../viewport/Reflector';
 
-/** Stage pass: floor, background, fog, BVH skeleton, non-studio robots, shadow casters, raycasting. */
+/** Stage pass: SkyDome, dot-matrix Reflector floor, spotlight, robots, BVH skeleton, shadow casters. */
 export const STAGE_LAYER = 0;
-/** Studio pass: Unitree G1 meshes + 3-point studio light rig. */
-export const STUDIO_LAYER = 1;
-/** Overlay pass: transparent/unlit helpers composited after Stage and Studio passes. */
+/** Overlay pass: unlit/auxiliary helpers composited after Stage pass (`NoToneMapping`). */
 export const OVERLAY_LAYER = 2;
 
 /** Three.js r177 physical lights omit r151's legacy `Math.PI` irradiance multiplier. */
@@ -28,6 +33,40 @@ export interface RobotMaterialSpec {
   metalness: number;
   roughness: number;
   envMapIntensity: number;
+}
+
+export interface FloorSpotlightSpec {
+  color: string;
+  opacity: number;
+}
+
+export interface StudioFloorSpec {
+  style: 'dot-matrix';
+  base: string;
+  grid: string;
+  dotMinor: string;
+  dotMajor: string;
+  roughness: number;
+  metalness: number;
+  reflectivity: number;
+  envMapIntensity: number;
+  fadeNear: number;
+  fadeFar: number;
+  spotlight: FloorSpotlightSpec | null;
+}
+
+export interface SkeletonMaterialSpec {
+  color: string;
+  emissive?: string;
+  metalness: number;
+  roughness: number;
+  envMapIntensity: number;
+}
+
+export interface StudioSkeletonSpec {
+  bone: SkeletonMaterialSpec;
+  joint: SkeletonMaterialSpec;
+  selected: SkeletonMaterialSpec;
 }
 
 export interface StudioLightSpec {
@@ -50,8 +89,12 @@ export interface StudioIblSpec {
 }
 
 export interface StudioThemeSpec {
+  horizon: string;
+  fogDensity: number;
   toneMappingExposure: number;
+  floor: StudioFloorSpec;
   robot: Record<RobotPartRole, RobotMaterialSpec>;
+  skeleton: StudioSkeletonSpec;
   lights: {
     key: StudioLightSpec;
     fill: StudioLightSpec;
@@ -68,15 +111,43 @@ export interface StudioLightRig {
   rim: THREE.DirectionalLight;
 }
 
+export interface ClassifyRobotPartInput {
+  origRgba: readonly number[] | Float32Array;
+  bodyName?: string;
+  meshName?: string;
+  isG1?: boolean;
+}
+
 export const STUDIO_THEMES: Record<AppTheme, StudioThemeSpec> = {
   light: {
+    horizon: '#eceae4',
+    fogDensity: 0.044,
     toneMappingExposure: 1.0,
+    floor: {
+      style: 'dot-matrix',
+      base: '#a7a399',
+      grid: '#959086',
+      dotMinor: '#7f7a70',
+      dotMajor: '#5c574e',
+      roughness: 0.84,
+      metalness: 0.0,
+      reflectivity: 0.1,
+      envMapIntensity: 0.08,
+      fadeNear: 1.0,
+      fadeFar: 12.0,
+      spotlight: null,
+    },
     robot: {
       shell: { color: '#c4c9d1', metalness: 0.38, roughness: 0.3, envMapIntensity: 0.92 },
       frame: { color: '#191c22', metalness: 0.22, roughness: 0.46, envMapIntensity: 0.65 },
       visor: { color: '#14171c', metalness: 0.26, roughness: 0.28, envMapIntensity: 0.85 },
       chromatic: { metalness: 0.22, roughness: 0.36, envMapIntensity: 0.85 },
       translucent: { metalness: 0.1, roughness: 0.25, envMapIntensity: 0.6 },
+    },
+    skeleton: {
+      bone: { color: '#5b6370', emissive: '#000000', metalness: 0.26, roughness: 0.36, envMapIntensity: 0.82 },
+      joint: { color: '#1947c2', metalness: 0.24, roughness: 0.28, envMapIntensity: 0.88 },
+      selected: { color: '#e68a00', emissive: '#5a3200', metalness: 0.2, roughness: 0.3, envMapIntensity: 0.7 },
     },
     lights: {
       key: { color: '#fffdf8', intensity: 1.38 },
@@ -93,13 +164,34 @@ export const STUDIO_THEMES: Record<AppTheme, StudioThemeSpec> = {
     },
   },
   dark: {
+    horizon: '#1b1b1b',
+    fogDensity: 0.05,
     toneMappingExposure: 1.04,
+    floor: {
+      style: 'dot-matrix',
+      base: '#171717',
+      grid: '#232322',
+      dotMinor: '#42423f',
+      dotMajor: '#696864',
+      roughness: 0.78,
+      metalness: 0.0,
+      reflectivity: 0.13,
+      envMapIntensity: 0.08,
+      fadeNear: 1.0,
+      fadeFar: 12.0,
+      spotlight: { color: '#8ab8fa', opacity: 0.026 },
+    },
     robot: {
       shell: { color: '#e6e5e0', metalness: 0.24, roughness: 0.34, envMapIntensity: 0.88 },
       frame: { color: '#1f1f1f', metalness: 0.16, roughness: 0.52, envMapIntensity: 0.65 },
       visor: { color: '#181818', metalness: 0.24, roughness: 0.28, envMapIntensity: 0.85 },
       chromatic: { metalness: 0.22, roughness: 0.36, envMapIntensity: 0.85 },
       translucent: { metalness: 0.1, roughness: 0.25, envMapIntensity: 0.6 },
+    },
+    skeleton: {
+      bone: { color: '#9aa6b8', emissive: '#0c1016', metalness: 0.24, roughness: 0.36, envMapIntensity: 0.85 },
+      joint: { color: '#5b9cf6', metalness: 0.28, roughness: 0.28, envMapIntensity: 0.92 },
+      selected: { color: '#ffb74d', emissive: '#6b3c00', metalness: 0.2, roughness: 0.3, envMapIntensity: 0.7 },
     },
     lights: {
       key: { color: '#fffcf7', intensity: 1.85 },
@@ -145,46 +237,74 @@ export function isUnitreeG1Model(robot: RobotModel): boolean {
 }
 
 /**
- * Classify a Unitree G1 mesh geom into a visual PBR role matching `ImChong.github.io#140`:
- * - `*_rubber_hand`, Dex3 `*_hand_*`, and `*_ankle_pitch_link` -> matte-satin charcoal `frame`
- * - `logo_link` / `*logo*` -> matte-satin charcoal `frame`
- * - `head_link` / `*visor*` -> glossy dark `visor`
- * - non-neutral chromatic colors -> `chromatic` (preserving original color)
- * - bright neutral parts -> satin `shell`; dark neutral parts -> `frame`
+ * Classify a robot visual geom into a studio PBR role while preserving
+ * chromatic/translucent parts and enforcing G1-specific hand & ankle blacking.
  */
-export function classifyG1Part(
-  origRgba: readonly number[] | Float32Array,
-  meshOrBodyName?: string,
-): RobotPartRole {
+export function classifyRobotPart({
+  origRgba,
+  bodyName = '',
+  meshName = '',
+  isG1 = false,
+}: ClassifyRobotPartInput): RobotPartRole {
   const r = origRgba[0] ?? 0.7;
   const g = origRgba[1] ?? 0.7;
   const b = origRgba[2] ?? 0.7;
   const alpha = origRgba[3] ?? 1;
   if (alpha < 0.99) return 'translucent';
 
-  const name = String(meshOrBodyName ?? '').toLowerCase();
-  if (/(?:^|_)hand(?:_|$)/.test(name) || name.includes('ankle_pitch_link')) return 'frame';
+  const body = String(bodyName ?? '').toLowerCase();
+  const mesh = String(meshName ?? '').toLowerCase();
+
+  if (body.includes('rubber_hand') || mesh.includes('rubber_hand')) {
+    return 'frame';
+  }
+  if (
+    isG1 &&
+    (/(?:^|_)hand(?:_|$)/.test(body) ||
+      /(?:^|_)hand(?:_|$)/.test(mesh) ||
+      body.includes('ankle_pitch_link') ||
+      mesh.includes('ankle_pitch_link'))
+  ) {
+    return 'frame';
+  }
 
   const maxRgb = Math.max(r, g, b);
   const minRgb = Math.min(r, g, b);
   if (maxRgb - minRgb >= 0.15) return 'chromatic';
-  if (maxRgb >= 0.38) return 'shell';
+  if (maxRgb >= 0.45) return 'shell';
 
-  if (name === 'logo_link' || name.includes('logo')) return 'frame';
-  if (name === 'head_link' || name.includes('visor')) return 'visor';
+  if (body === 'logo_link' || body.includes('logo') || mesh === 'logo_link' || mesh.includes('logo')) {
+    return 'frame';
+  }
+  if (body === 'head_link' || body.includes('visor') || mesh === 'head_link' || mesh.includes('visor')) {
+    return 'visor';
+  }
   return 'frame';
 }
 
+/** Convenience G1-scoped wrapper for `classifyRobotPart`. */
+export function classifyG1Part(
+  origRgba: readonly number[] | Float32Array,
+  meshOrBodyName?: string,
+): RobotPartRole {
+  return classifyRobotPart({
+    origRgba,
+    bodyName: meshOrBodyName,
+    meshName: meshOrBodyName,
+    isG1: true,
+  });
+}
+
 /**
- * Apply a themed G1 PBR spec to a `MeshStandardMaterial` while preserving
- * `opacityScale` (used by Post-Process Overlay mode) and `emissive` (body pick highlight).
+ * Apply a themed robot PBR spec to a `MeshStandardMaterial` while preserving
+ * `opacityScale` (Post-Process Overlay mode) and `emissive` (body pick highlight).
  */
-export function applyG1MaterialSpec(
+export function applyRobotMaterialSpec(
   material: THREE.MeshStandardMaterial,
   role: RobotPartRole,
   origRgba: readonly number[] | Float32Array,
   robotSpec: Record<RobotPartRole, RobotMaterialSpec>,
-  envMap: THREE.Texture | null,
+  envMap: THREE.Texture | null = null,
   opacityScale = 1,
 ): void {
   const spec = robotSpec[role];
@@ -212,7 +332,117 @@ export function applyG1MaterialSpec(
   material.needsUpdate = true;
 }
 
-/** Bake a Z-up studio room + 4-softbox PMREM environment map for Unitree G1 reflections. */
+export const applyG1MaterialSpec = applyRobotMaterialSpec;
+
+/** Snap a floor axis coordinate to integer multiples of the 2m tile width so dot-matrix never swims. */
+export function snapFloorCoordinate(value: number, tileSize = 2): number {
+  const v = Number.isFinite(value) ? value : 0;
+  return Math.round(v / tileSize) * tileSize;
+}
+
+function drawDotMatrixCanvas(canvas: HTMLCanvasElement, floorSpec: StudioFloorSpec): void {
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  ctx.fillStyle = floorSpec.base;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Deterministic subtle surface micro-grain.
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 6000; i++) {
+    const x = rand() * 1024;
+    const y = rand() * 1024;
+    const v = rand() > 0.5 ? 255 : 0;
+    ctx.fillStyle = `rgba(${v},${v},${v},0.02)`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Subtle 1.0m hairline grid across the 2.0m tile.
+  ctx.strokeStyle = floorSpec.grid;
+  ctx.globalAlpha = 0.7;
+  ctx.lineWidth = 2;
+  for (const p0 of [0, 512]) {
+    ctx.beginPath();
+    ctx.moveTo(p0, 0);
+    ctx.lineTo(p0, 1024);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p0);
+    ctx.lineTo(1024, p0);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1.0;
+
+  // Dot-matrix calibration markers every 0.25m (128px).
+  for (let ix = 0; ix < 1024; ix += 128) {
+    for (let iy = 0; iy < 1024; iy += 128) {
+      const isMajor = ix % 512 === 0 && iy % 512 === 0;
+      ctx.fillStyle = isMajor ? floorSpec.dotMajor : floorSpec.dotMinor;
+      const radius = isMajor ? 4.4 : 2.6;
+      ctx.beginPath();
+      ctx.arc(ix, iy, radius, 0, Math.PI * 2);
+      ctx.fill();
+      if (isMajor) {
+        if (ix === 0) {
+          ctx.beginPath();
+          ctx.arc(1024, iy, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (iy === 0) {
+          ctx.beginPath();
+          ctx.arc(ix, 1024, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (ix === 0 && iy === 0) {
+          ctx.beginPath();
+          ctx.arc(1024, 1024, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+}
+
+export function createDotMatrixFloorTexture(
+  floorSpec: StudioFloorSpec,
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  drawDotMatrixCanvas(canvas, floorSpec);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = Math.max(1, Math.min(8, maxAnisotropy || 1));
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createSpotlightTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(128, 128, 4, 128, 128, 128);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.45, 'rgba(255,255,255,0.38)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Bake a Z-up studio room + 4-softbox PMREM environment map for PBR reflections. */
 export function createStudioEnvMap(
   renderer: THREE.WebGLRenderer,
   iblSpec: StudioIblSpec,
@@ -267,10 +497,11 @@ export function createStudioEnvMap(
   return renderTarget;
 }
 
-/** Create the Layer-1 Z-up 3-point studio lighting rig (key, fill, rim, hemisphere). */
+/** Create the Z-up 3-point studio lighting rig (key, fill, rim, hemisphere) on `STAGE_LAYER`. */
 export function createStudioLightRig(
   scene: THREE.Scene,
   lightsSpec: StudioThemeSpec['lights'],
+  shadowMapSize = 2048,
 ): StudioLightRig {
   const hemi = new THREE.HemisphereLight(
     lightsSpec.hemi.sky,
@@ -278,28 +509,41 @@ export function createStudioLightRig(
     lightsSpec.hemi.intensity * STUDIO_LEGACY_LIGHT_SCALE,
   );
   hemi.position.set(0, 0, 1);
-  hemi.layers.set(STUDIO_LAYER);
+  hemi.layers.set(STAGE_LAYER);
   scene.add(hemi);
 
   const makeDirectional = (
     spec: StudioLightSpec,
     pos: readonly [number, number, number],
     target: readonly [number, number, number],
+    castShadow: boolean,
   ) => {
     const light = new THREE.DirectionalLight(spec.color, spec.intensity * STUDIO_LEGACY_LIGHT_SCALE);
     light.position.set(pos[0], pos[1], pos[2]);
     light.target.position.set(target[0], target[1], target[2]);
-    light.castShadow = false;
-    light.layers.set(STUDIO_LAYER);
+    light.castShadow = castShadow;
+    if (castShadow) {
+      light.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+      light.shadow.camera.near = 0.5;
+      light.shadow.camera.far = 16;
+      light.shadow.camera.left = -4.2;
+      light.shadow.camera.right = 4.2;
+      light.shadow.camera.top = 4.2;
+      light.shadow.camera.bottom = -4.2;
+      light.shadow.bias = -0.0004;
+      light.shadow.normalBias = 0.02;
+      light.shadow.radius = 3;
+    }
+    light.layers.set(STAGE_LAYER);
     scene.add(light);
     scene.add(light.target);
     light.target.updateMatrixWorld();
     return light;
   };
 
-  const key = makeDirectional(lightsSpec.key, [3.4, -3.2, 5.0], [0, 0, 0.65]);
-  const fill = makeDirectional(lightsSpec.fill, [-3.6, -1.8, 2.8], [0, 0, 0.7]);
-  const rim = makeDirectional(lightsSpec.rim, [-2.2, 3.5, 3.1], [0, 0, 0.85]);
+  const key = makeDirectional(lightsSpec.key, [3.4, -3.2, 5.0], [0, 0, 0.65], true);
+  const fill = makeDirectional(lightsSpec.fill, [-3.6, -1.8, 2.8], [0, 0, 0.7], false);
+  const rim = makeDirectional(lightsSpec.rim, [-2.2, 3.5, 3.1], [0, 0, 0.85], false);
 
   const rig: StudioLightRig = { hemi, key, fill, rim };
   applyStudioLights(rig, lightsSpec);
@@ -329,4 +573,327 @@ export function setOverlayLayer(object: THREE.Object3D): void {
   object.traverse((node) => {
     node.layers.set(OVERLAY_LAYER);
   });
+}
+
+export interface StudioVisualRigOptions {
+  floor?: boolean;
+  isMobile?: boolean;
+}
+
+/**
+ * Unified Z-up 3D studio stage: seamless `SkyDome` + `FogExp2` horizon,
+ * PMREM softbox IBL, anchor-tracking 3-point shadow lighting, 2m-snapped
+ * dot-matrix `Reflector` floor, and isolated `OVERLAY_LAYER` lighting.
+ */
+export class StudioVisualRig {
+  private readonly scene: THREE.Scene;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly rootGroup: THREE.Group;
+  private readonly skyDome: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  private readonly floor: Reflector | null = null;
+  private spotlightTex: THREE.CanvasTexture | null = null;
+  private readonly spotlightMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly keyLight: THREE.DirectionalLight;
+  private readonly fillLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
+  private readonly overlayHemi: THREE.HemisphereLight;
+  private readonly overlayDir: THREE.DirectionalLight;
+
+  private horizonColor = new THREE.Color(STUDIO_THEMES.dark.horizon);
+  private envTarget: THREE.WebGLRenderTarget | null = null;
+  private envTheme: AppTheme | null = null;
+  private floorTexture: THREE.CanvasTexture | null = null;
+  private floorTheme: AppTheme | null = null;
+  private anchorX = 0;
+  private anchorY = 0;
+  private disposed = false;
+
+  constructor(
+    scene: THREE.Scene,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.PerspectiveCamera,
+    options: StudioVisualRigOptions = {},
+  ) {
+    this.scene = scene;
+    this.renderer = renderer;
+    this.camera = camera;
+
+    if (this.camera.far < 280) {
+      this.camera.far = 280;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const isMobile = Boolean(options.isMobile);
+    const shadowSize = isMobile ? 1024 : 2048;
+    const reflectionSize = isMobile ? 256 : 512;
+
+    this.rootGroup = new THREE.Group();
+    this.rootGroup.name = 'StudioVisualRig';
+    this.scene.add(this.rootGroup);
+
+    this.skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(220, 24, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        side: THREE.BackSide,
+        fog: true,
+        depthWrite: false,
+      }),
+    );
+    this.skyDome.name = 'StudioSkyDome';
+    this.skyDome.castShadow = false;
+    this.skyDome.receiveShadow = false;
+    this.skyDome.frustumCulled = false;
+    this.skyDome.renderOrder = -2;
+    this.skyDome.layers.set(STAGE_LAYER);
+    this.rootGroup.add(this.skyDome);
+
+    if (options.floor !== false && typeof document !== 'undefined') {
+      const planeGeo = new THREE.PlaneGeometry(100, 100);
+      const uv = planeGeo.attributes.uv;
+      if (uv && uv.count === 4) {
+        // Scaled 3x -> 300m x 300m floor; 150 tiles = exact 2.0m tile width.
+        uv.setXY(0, 0, 150);
+        uv.setXY(1, 150, 150);
+        uv.setXY(2, 0, 0);
+        uv.setXY(3, 150, 0);
+        uv.needsUpdate = true;
+      }
+
+      this.floor = new Reflector(planeGeo, {
+        textureWidth: reflectionSize,
+        textureHeight: reflectionSize,
+        clipBias: 0.003,
+        multisample: 0,
+        fog: true,
+      });
+      this.floor.name = 'StudioReflectorFloor';
+      this.floor.scale.set(3, 3, 1);
+      this.floor.position.set(0, 0, 0);
+      this.floor.renderOrder = -1;
+      this.floor.layers.set(STAGE_LAYER);
+      this.rootGroup.add(this.floor);
+
+      this.spotlightTex = createSpotlightTexture();
+      this.spotlightMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(7.2, 7.2),
+        new THREE.MeshBasicMaterial({
+          map: this.spotlightTex,
+          color: 0x8ab8fa,
+          transparent: true,
+          opacity: 0.026,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      this.spotlightMesh.name = 'StudioFloorSpotlight';
+      this.spotlightMesh.position.set(0, 0, 0.0012);
+      this.spotlightMesh.renderOrder = 0;
+      this.spotlightMesh.visible = false;
+      this.spotlightMesh.layers.set(STAGE_LAYER);
+      this.rootGroup.add(this.spotlightMesh);
+    }
+
+    const initLights = STUDIO_THEMES.dark.lights;
+    this.hemiLight = new THREE.HemisphereLight(
+      initLights.hemi.sky,
+      initLights.hemi.ground,
+      initLights.hemi.intensity * STUDIO_LEGACY_LIGHT_SCALE,
+    );
+    this.hemiLight.name = 'StudioHemiLight';
+    this.hemiLight.position.set(0, 0, 1);
+    this.hemiLight.layers.set(STAGE_LAYER);
+    this.rootGroup.add(this.hemiLight);
+
+    const makeStudioDir = (
+      name: string,
+      spec: StudioLightSpec,
+      pos: readonly [number, number, number],
+      target: readonly [number, number, number],
+      castShadow: boolean,
+    ) => {
+      const light = new THREE.DirectionalLight(spec.color, spec.intensity * STUDIO_LEGACY_LIGHT_SCALE);
+      light.name = name;
+      light.position.set(pos[0], pos[1], pos[2]);
+      light.target.position.set(target[0], target[1], target[2]);
+      light.castShadow = castShadow;
+      if (castShadow) {
+        light.shadow.mapSize.set(shadowSize, shadowSize);
+        light.shadow.camera.near = 0.5;
+        light.shadow.camera.far = 16;
+        light.shadow.camera.left = -4.2;
+        light.shadow.camera.right = 4.2;
+        light.shadow.camera.top = 4.2;
+        light.shadow.camera.bottom = -4.2;
+        light.shadow.bias = -0.0004;
+        light.shadow.normalBias = 0.02;
+        light.shadow.radius = 3;
+      }
+      light.layers.set(STAGE_LAYER);
+      this.rootGroup.add(light);
+      this.rootGroup.add(light.target);
+      light.target.updateMatrixWorld();
+      return light;
+    };
+
+    this.keyLight = makeStudioDir('StudioKeyLight', initLights.key, [3.4, -3.2, 5.0], [0, 0, 0.65], true);
+    this.fillLight = makeStudioDir('StudioFillLight', initLights.fill, [-3.6, -1.8, 2.8], [0, 0, 0.7], false);
+    this.rimLight = makeStudioDir('StudioRimLight', initLights.rim, [-2.2, 3.5, 3.1], [0, 0, 0.85], false);
+
+    // Dedicated Pass-2 lights strictly scoped to OVERLAY_LAYER so 3D keypoint overlays remain shaded.
+    this.overlayHemi = new THREE.HemisphereLight(0xffffff, 0x586270, 1.4);
+    this.overlayHemi.name = 'StudioOverlayHemiLight';
+    this.overlayHemi.position.set(0, 0, 1);
+    this.overlayHemi.layers.set(OVERLAY_LAYER);
+    this.rootGroup.add(this.overlayHemi);
+
+    this.overlayDir = new THREE.DirectionalLight(0xffffff, 1.1);
+    this.overlayDir.name = 'StudioOverlayDirLight';
+    this.overlayDir.position.set(3, -2.5, 5);
+    this.overlayDir.castShadow = false;
+    this.overlayDir.layers.set(OVERLAY_LAYER);
+    this.rootGroup.add(this.overlayDir);
+  }
+
+  get backgroundColor(): THREE.Color {
+    return this.horizonColor;
+  }
+
+  get envTexture(): THREE.Texture | null {
+    return this.envTarget?.texture ?? null;
+  }
+
+  applyTheme(theme: AppTheme): void {
+    if (this.disposed) return;
+
+    const spec = STUDIO_THEMES[theme];
+    this.horizonColor = new THREE.Color(spec.horizon);
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this.horizonColor);
+    } else {
+      this.scene.background = this.horizonColor.clone();
+    }
+    this.scene.fog = new THREE.FogExp2(this.horizonColor.getHex(), spec.fogDensity);
+    this.scene.fog.color.copy(this.horizonColor);
+    this.skyDome.material.color.copy(this.horizonColor);
+
+    if (this.envTheme !== theme || !this.envTarget) {
+      if (this.floor) {
+      this.floor.material.envMap = null;
+    }
+    this.envTarget?.dispose();
+      this.envTarget = createStudioEnvMap(this.renderer, spec.ibl);
+      this.envTheme = theme;
+    }
+    this.scene.environment = this.envTarget.texture;
+
+    applyStudioLights(
+      {
+        hemi: this.hemiLight,
+        key: this.keyLight,
+        fill: this.fillLight,
+        rim: this.rimLight,
+      },
+      spec.lights,
+    );
+
+    if (this.floor && typeof document !== 'undefined') {
+      if (this.floorTheme !== theme || !this.floorTexture) {
+        this.floorTexture?.dispose();
+        const maxAniso = this.renderer.capabilities?.getMaxAnisotropy?.() ?? 4;
+        this.floorTexture = createDotMatrixFloorTexture(spec.floor, maxAniso);
+        this.floorTheme = theme;
+      }
+      this.floor.setFloorAppearance({
+        texture: this.floorTexture,
+        envMap: this.envTarget.texture,
+        roughness: spec.floor.roughness,
+        metalness: spec.floor.metalness,
+        reflectivity: spec.floor.reflectivity,
+        envMapIntensity: spec.floor.envMapIntensity,
+        fog: true,
+        fadeNear: spec.floor.fadeNear,
+        fadeFar: spec.floor.fadeFar,
+      });
+    }
+
+    if (this.spotlightMesh) {
+      if (spec.floor.spotlight) {
+        this.spotlightMesh.material.color.set(spec.floor.spotlight.color);
+        this.spotlightMesh.material.opacity = spec.floor.spotlight.opacity;
+        this.spotlightMesh.visible = true;
+      } else {
+        this.spotlightMesh.visible = false;
+      }
+    }
+
+    this.updateAnchor(this.anchorX, this.anchorY);
+  }
+
+  /**
+   * Keep SkyDome, 2048px key shadow frustum, spotlight, and 2m-snapped
+   * dot-matrix reflector aligned around `(x, y)` in Z-up world coordinates.
+   */
+  updateAnchor(x = 0, y = 0): void {
+    if (this.disposed) return;
+    const ax = Number.isFinite(x) ? x : 0;
+    const ay = Number.isFinite(y) ? y : 0;
+    this.anchorX = ax;
+    this.anchorY = ay;
+
+    this.skyDome.position.set(ax, ay, 0);
+    if (this.spotlightMesh) {
+      this.spotlightMesh.position.set(ax, ay, 0.0012);
+    }
+
+    this.keyLight.position.set(ax + 3.4, ay - 3.2, 5.0);
+    this.keyLight.target.position.set(ax, ay, 0.65);
+    this.keyLight.target.updateMatrixWorld();
+
+    this.fillLight.position.set(ax - 3.6, ay - 1.8, 2.8);
+    this.fillLight.target.position.set(ax, ay, 0.7);
+    this.fillLight.target.updateMatrixWorld();
+
+    this.rimLight.position.set(ax - 2.2, ay + 3.5, 3.1);
+    this.rimLight.target.position.set(ax, ay, 0.85);
+    this.rimLight.target.updateMatrixWorld();
+
+    if (this.floor) {
+      this.floor.position.set(snapFloorCoordinate(ax), snapFloorCoordinate(ay), 0);
+      this.floor.setAnchorXY(ax, ay);
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    if (this.floor) {
+      this.floor.material.envMap = null;
+    }
+    this.envTarget?.dispose();
+    this.envTarget = null;
+    if (this.scene.environment) {
+      this.scene.environment = null;
+    }
+
+    this.floorTexture?.dispose();
+    this.floorTexture = null;
+    this.spotlightTex?.dispose();
+    this.spotlightTex = null;
+
+    this.floor?.dispose();
+    this.floor?.geometry.dispose();
+
+    this.skyDome.geometry.dispose();
+    this.skyDome.material.dispose();
+
+    this.spotlightMesh?.geometry.dispose();
+    this.spotlightMesh?.material.dispose();
+
+    this.rootGroup.removeFromParent();
+  }
 }

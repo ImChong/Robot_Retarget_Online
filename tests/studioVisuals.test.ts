@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { parseBvh } from '../src/lib/bvh/parse';
 import {
   disposeRobotModel,
   loadRobotFromXmlString,
@@ -8,14 +9,15 @@ import {
 import {
   OVERLAY_LAYER,
   STAGE_LAYER,
-  STUDIO_LAYER,
   STUDIO_THEMES,
   classifyG1Part,
+  classifyRobotPart,
   isUnitreeG1Model,
+  snapFloorCoordinate,
 } from '../src/lib/mujoco/studioVisuals';
 import { buildRobotScene } from '../src/lib/mujoco/threeScene';
 import { buildPlacementGizmo } from '../src/lib/viewport/placementGizmo';
-import { buildKeypointCloud } from '../src/lib/viewport/skeletonView';
+import { buildKeypointCloud, buildSkeletonView } from '../src/lib/viewport/skeletonView';
 import { entryById, loadRobotFromDisk } from './robots/_utils';
 
 function expectMaterialSpec(
@@ -30,8 +32,31 @@ function expectMaterialSpec(
   expect(mat.envMapIntensity).toBeCloseTo(spec.envMapIntensity, 6);
 }
 
-describe('Unitree G1 part-role classification (ImChong.github.io#140)', () => {
-  it('classifies neutral shell, dark frame, chest logo, visor, hands (rubber & Dex3), and ankle pitch links', () => {
+describe('Studio themes & dot-matrix specs (Sim2Sim PR #193/#197)', () => {
+  it('defines Proposal B dark and Proposal D+B light horizon, dot-matrix floor, robot, and skeleton specs', () => {
+    expect(STUDIO_THEMES.dark.horizon).toBe('#1b1b1b');
+    expect(STUDIO_THEMES.light.horizon).toBe('#eceae4');
+    expect(STUDIO_THEMES.dark.floor.style).toBe('dot-matrix');
+    expect(STUDIO_THEMES.light.floor.style).toBe('dot-matrix');
+    expect(STUDIO_THEMES.dark.floor.spotlight?.color).toBe('#8ab8fa');
+    expect(STUDIO_THEMES.light.floor.spotlight).toBeNull();
+    expect(STUDIO_THEMES.dark.robot.shell.color).toBe('#e6e5e0');
+    expect(STUDIO_THEMES.light.robot.shell.color).toBe('#c4c9d1');
+    expect(STUDIO_THEMES.dark.skeleton.bone.color).toBe('#9aa6b8');
+    expect(STUDIO_THEMES.light.skeleton.bone.color).toBe('#5b6370');
+  });
+
+  it('snaps floor anchor coordinates to integer multiples of 2m tiles', () => {
+    expect(snapFloorCoordinate(0)).toBe(0);
+    expect(snapFloorCoordinate(0.9)).toBe(0);
+    expect(snapFloorCoordinate(1.1)).toBe(2);
+    expect(snapFloorCoordinate(-1.1)).toBe(-2);
+    expect(snapFloorCoordinate(Number.NaN)).toBe(0);
+  });
+});
+
+describe('Robot part-role classification', () => {
+  it('classifies G1 neutral shell, dark frame, chest logo, visor, hands (rubber & Dex3), and ankle pitch links', () => {
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'torso_link')).toBe('shell');
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'pelvis_contour_link')).toBe('shell');
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'left_wrist_yaw_link')).toBe('shell');
@@ -48,20 +73,36 @@ describe('Unitree G1 part-role classification (ImChong.github.io#140)', () => {
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'right_ankle_pitch_link')).toBe('frame');
   });
 
-  it('preserves chromatic and translucent parts', () => {
-    expect(classifyG1Part([0.85, 0.2, 0.2, 1], 'custom_trim')).toBe('chromatic');
+  it('classifies non-G1 robots accurately while preserving chromatic and non-G1 ankle/hand links', () => {
+    // Booster T1: 0.76 bright armor -> shell, 0.4 dark waist/legs -> frame
+    expect(classifyRobotPart({ origRgba: [0.76, 0.76, 0.76, 1], bodyName: 'Trunk', isG1: false })).toBe('shell');
+    expect(classifyRobotPart({ origRgba: [0.4, 0.4, 0.4, 1], bodyName: 'Waist', isG1: false })).toBe('frame');
+    // Berkeley Humanoid Lite: non-G1 ankle pitch stays shell
+    expect(
+      classifyRobotPart({ origRgba: [0.7, 0.7, 0.7, 1], bodyName: 'leg_left_ankle_pitch', isG1: false }),
+    ).toBe('shell');
+    // Stanford ToddlerBot & PAL Talos chromatic colors are preserved
+    expect(
+      classifyRobotPart({ origRgba: [0.638, 0.791, 0.897, 1], bodyName: 'torso', isG1: false }),
+    ).toBe('chromatic');
+    expect(
+      classifyRobotPart({ origRgba: [1.0, 0.5, 0.0, 1], bodyName: 'torso_2_link', isG1: false }),
+    ).toBe('chromatic');
+    // Unitree Go2 black frame vs metallic shell
+    expect(classifyRobotPart({ origRgba: [0, 0, 0, 1], bodyName: 'base', isG1: false })).toBe('frame');
+    expect(classifyRobotPart({ origRgba: [0.9, 0.95, 0.95, 1], bodyName: 'FL_hip', isG1: false })).toBe('shell');
+    // Translucent parts stay translucent
     expect(classifyG1Part([0.7, 0.7, 0.7, 0.5], 'custom_glass')).toBe('translucent');
   });
 });
 
-describe('Unitree G1 studio robot scene', () => {
-  it('applies Dark/Light PBR materials, layer isolation, highlight safety, and opacity to unitree_g1', async () => {
+describe('Universal studio robot scene', () => {
+  it('applies Dark/Light PBR materials, Stage layer routing, highlight safety, and opacity to unitree_g1', async () => {
     const entry = entryById('unitree_g1');
     const robot = await loadRobotFromDisk(entry);
     const scene = buildRobotScene(robot, 'dark');
     try {
       expect(isUnitreeG1Model(robot)).toBe(true);
-      expect(scene.usesStudioLighting).toBe(true);
 
       const torsoMeshes = scene.bodyGroups.get(robot.bodyIds.get('torso_link')!)!.children as THREE.Mesh[];
       const pelvisMeshes = scene.bodyGroups.get(robot.bodyIds.get('pelvis')!)!.children as THREE.Mesh[];
@@ -74,14 +115,14 @@ describe('Unitree G1 studio robot scene', () => {
       const rightHandMeshes = scene.bodyGroups.get(robot.bodyIds.get('right_rubber_hand')!)!
         .children as THREE.Mesh[];
 
-      // Every G1 mesh participates in Stage (shadow/raycast) AND Studio (PBR pass), with self-shadowing disabled.
+      // Every robot mesh participates in unified Stage pass (Layer 0) without noisy self-shadowing.
       scene.root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
           expect(mesh.castShadow).toBe(true);
           expect(mesh.receiveShadow).toBe(false);
           expect(mesh.layers.isEnabled(STAGE_LAYER)).toBe(true);
-          expect(mesh.layers.isEnabled(STUDIO_LAYER)).toBe(true);
+          expect(mesh.layers.isEnabled(OVERLAY_LAYER)).toBe(false);
         }
       });
 
@@ -105,12 +146,6 @@ describe('Unitree G1 studio robot scene', () => {
       expect((torsoMeshes[0].material as THREE.MeshStandardMaterial).emissive.getHex()).not.toBe(0);
       expect((leftHandMeshes[0].material as THREE.MeshStandardMaterial).emissive.getHex()).toBe(0);
       expect((pelvisMeshes[0].material as THREE.MeshStandardMaterial).emissive.getHex()).toBe(0);
-
-      // Shadow-only swap replaces materials temporarily and restores exact PBR materials + highlight.
-      scene.setShadowOnlyMode(true);
-      expect((torsoMeshes[0].material as THREE.Material).type).toBe('MeshBasicMaterial');
-      scene.setShadowOnlyMode(false);
-      expect((torsoMeshes[0].material as THREE.MeshStandardMaterial).emissive.getHex()).not.toBe(0);
 
       // Post-Process Overlay opacity survives theme switches.
       scene.setOpacity(0.32);
@@ -155,7 +190,6 @@ describe('Unitree G1 studio robot scene', () => {
     const scene = buildRobotScene(robot, 'dark');
     try {
       expect(isUnitreeG1Model(robot)).toBe(true);
-      expect(scene.usesStudioLighting).toBe(true);
 
       const dark = STUDIO_THEMES.dark.robot;
       const pelvisMeshes = scene.bodyGroups.get(robot.bodyIds.get('pelvis')!)!.children as THREE.Mesh[];
@@ -175,17 +209,14 @@ describe('Unitree G1 studio robot scene', () => {
       const rightMiddleMeshes = scene.bodyGroups.get(robot.bodyIds.get('right_hand_middle_1_link')!)!
         .children as THREE.Mesh[];
 
-      // pelvis: material="black" mesh="pelvis" + default material="metal" mesh="pelvis_contour_link"
       expectMaterialSpec(pelvisMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
       expectMaterialSpec(pelvisMeshes[1].material as THREE.MeshStandardMaterial, dark.shell);
       expectMaterialSpec(hipPitchMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
       expectMaterialSpec(anklePitchMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
       expectMaterialSpec(ankleRollMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
-      // torso_link: [0]=torso_link (shell), [1]=logo_link (frame), [2]=head_link (visor)
       expectMaterialSpec(torsoMeshes[0].material as THREE.MeshStandardMaterial, dark.shell);
       expectMaterialSpec(torsoMeshes[1].material as THREE.MeshStandardMaterial, dark.frame);
       expectMaterialSpec(torsoMeshes[2].material as THREE.MeshStandardMaterial, dark.visor);
-      // wrists stay satin shell while Dex3 palms and fingers are black frame
       expectMaterialSpec(leftWristMeshes[0].material as THREE.MeshStandardMaterial, dark.shell);
       expectMaterialSpec(leftWristMeshes[1].material as THREE.MeshStandardMaterial, dark.frame);
       expectMaterialSpec(leftThumbMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
@@ -206,7 +237,65 @@ describe('Unitree G1 studio robot scene', () => {
     }
   });
 
-  it('detects Gallery/custom G1 URDF models via merged pelvis_contour_link mesh name', async () => {
+  it('applies unified studio PBR materials across non-G1 robots (Go2, Booster T1, Stanford Toddy)', async () => {
+    const dark = STUDIO_THEMES.dark.robot;
+    const light = STUDIO_THEMES.light.robot;
+
+    // 1. Unitree Go2 (mat_rgba black + metallic/gray -> frame + shell)
+    const go2Entry = entryById('unitree_go2');
+    const go2 = await loadRobotFromDisk(go2Entry);
+    const go2Scene = buildRobotScene(go2, 'dark');
+    try {
+      expect(isUnitreeG1Model(go2)).toBe(false);
+      const baseMeshes = go2Scene.bodyGroups.get(go2.bodyIds.get('base')!)!.children as THREE.Mesh[];
+      expectMaterialSpec(baseMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
+      expectMaterialSpec(baseMeshes[3].material as THREE.MeshStandardMaterial, dark.shell);
+      expect(baseMeshes[0].castShadow).toBe(true);
+      expect(baseMeshes[0].receiveShadow).toBe(false);
+      expect(baseMeshes[0].layers.isEnabled(STAGE_LAYER)).toBe(true);
+
+      go2Scene.applyStudioTheme('light', null);
+      expectMaterialSpec(baseMeshes[0].material as THREE.MeshStandardMaterial, light.frame);
+      expectMaterialSpec(baseMeshes[3].material as THREE.MeshStandardMaterial, light.shell);
+    } finally {
+      go2Scene.dispose();
+      disposeRobotModel(go2);
+      removeVfsTree(go2.mujoco, `/working/test_${go2Entry.id}`);
+    }
+
+    // 2. Booster T1 (0.76 Trunk -> shell, 0.4 Waist -> frame)
+    const t1Entry = entryById('booster_t1_29dof');
+    const t1 = await loadRobotFromDisk(t1Entry);
+    const t1Scene = buildRobotScene(t1, 'dark');
+    try {
+      const trunkMesh = t1Scene.bodyGroups.get(t1.bodyIds.get('Trunk')!)!.children[0] as THREE.Mesh;
+      const waistMesh = t1Scene.bodyGroups.get(t1.bodyIds.get('Waist')!)!.children[0] as THREE.Mesh;
+      expectMaterialSpec(trunkMesh.material as THREE.MeshStandardMaterial, dark.shell);
+      expectMaterialSpec(waistMesh.material as THREE.MeshStandardMaterial, dark.frame);
+    } finally {
+      t1Scene.dispose();
+      disposeRobotModel(t1);
+      removeVfsTree(t1.mujoco, `/working/test_${t1Entry.id}`);
+    }
+
+    // 3. Stanford ToddlerBot (chromatic torso keeps original pastel tint with studio roughness/metalness)
+    const toddyEntry = entryById('stanford_toddy');
+    const toddy = await loadRobotFromDisk(toddyEntry);
+    const toddyScene = buildRobotScene(toddy, 'dark');
+    try {
+      const torsoMesh = toddyScene.bodyGroups.get(toddy.bodyIds.get('torso')!)!.children[0] as THREE.Mesh;
+      const mat = torsoMesh.material as THREE.MeshStandardMaterial;
+      expectMaterialSpec(mat, dark.chromatic);
+      expect(mat.color.getHexString()).not.toBe('e6e5e0');
+      expect(mat.color.b).toBeGreaterThan(mat.color.r);
+    } finally {
+      toddyScene.dispose();
+      disposeRobotModel(toddy);
+      removeVfsTree(toddy.mujoco, `/working/test_${toddyEntry.id}`);
+    }
+  });
+
+  it('deduplicates identical overlapping visual meshes on the same body and detects merged G1 URDFs', async () => {
     const MERGED_G1_XML = `<mujoco model="custom_g1_urdf">
   <asset>
     <mesh name="pelvis_contour_link" vertex="0 0 0  0.1 0 0  0 0.1 0  0 0 0.1" face="0 1 2  0 2 3"/>
@@ -214,6 +303,7 @@ describe('Unitree G1 studio robot scene', () => {
   <worldbody>
     <body name="pelvis" pos="0 0 0.8">
       <freejoint name="pelvis"/>
+      <geom type="mesh" mesh="pelvis_contour_link" contype="0" conaffinity="0" rgba="0.7 0.7 0.7 1"/>
       <geom type="mesh" mesh="pelvis_contour_link" contype="0" conaffinity="0" rgba="0.7 0.7 0.7 1"/>
     </body>
   </worldbody>
@@ -223,36 +313,87 @@ describe('Unitree G1 studio robot scene', () => {
     try {
       expect(robot.bodyIds.has('pelvis_contour_link')).toBe(false);
       expect(isUnitreeG1Model(robot)).toBe(true);
-      expect(scene.usesStudioLighting).toBe(true);
+      const pelvisMeshes = scene.bodyGroups.get(robot.bodyIds.get('pelvis')!)!.children;
+      expect(pelvisMeshes).toHaveLength(1);
     } finally {
       scene.dispose();
       disposeRobotModel(robot);
       removeVfsTree(robot.mujoco, '/working/__custom__.xml');
     }
   });
+});
 
-  it('leaves non-G1 robots on default Stage lighting and self-shadowing', async () => {
-    const entry = entryById('unitree_go2');
-    const robot = await loadRobotFromDisk(entry);
-    const scene = buildRobotScene(robot, 'dark');
+describe('BVH skeleton studio theming', () => {
+  const BVH = `HIERARCHY
+ROOT Hips
+{
+  OFFSET 0 0 0
+  CHANNELS 6 Xposition Yposition Zposition Zrotation Yrotation Xrotation
+  JOINT Chest
+  {
+    OFFSET 0 50 0
+    CHANNELS 3 Zrotation Yrotation Xrotation
+    End Site
+    {
+      OFFSET 0 10 0
+    }
+  }
+}
+MOTION
+Frames: 1
+Frame Time: 0.033333
+0 0 0 0 0 0 0 0 0 0 0 0
+`;
+
+  it('applies Dark and Light studio materials across bone, joint, and selected spheres', () => {
+    const anim = parseBvh(BVH);
+    const sk = buildSkeletonView(anim, 0.01, 'dark');
     try {
-      expect(isUnitreeG1Model(robot)).toBe(false);
-      expect(scene.usesStudioLighting).toBe(false);
-      let meshCount = 0;
-      scene.root.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          meshCount++;
-          const mesh = obj as THREE.Mesh;
-          expect(mesh.receiveShadow).toBe(true);
-          expect(mesh.layers.isEnabled(STAGE_LAYER)).toBe(true);
-          expect(mesh.layers.isEnabled(STUDIO_LAYER)).toBe(false);
-        }
-      });
-      expect(meshCount).toBeGreaterThan(0);
+      const hipsGroup = sk.root.children[0].children[0] as THREE.Group;
+      const jointSphere = hipsGroup.children.find(
+        (obj) => (obj as THREE.Mesh).geometry?.type === 'SphereGeometry',
+      ) as THREE.Mesh;
+      const boneCapsule = hipsGroup.children.find(
+        (obj) => (obj as THREE.Mesh).geometry?.type === 'CapsuleGeometry',
+      ) as THREE.Mesh;
+
+      expectMaterialSpec(
+        boneCapsule.material as THREE.MeshStandardMaterial,
+        STUDIO_THEMES.dark.skeleton.bone,
+      );
+      expectMaterialSpec(
+        jointSphere.material as THREE.MeshStandardMaterial,
+        STUDIO_THEMES.dark.skeleton.joint,
+      );
+
+      sk.setSelected(0);
+      expectMaterialSpec(
+        jointSphere.material as THREE.MeshStandardMaterial,
+        STUDIO_THEMES.dark.skeleton.selected,
+      );
+
+      const dummyEnv = new THREE.Texture();
+      sk.applyTheme('light', dummyEnv);
+      expectMaterialSpec(
+        boneCapsule.material as THREE.MeshStandardMaterial,
+        STUDIO_THEMES.light.skeleton.bone,
+      );
+      expectMaterialSpec(
+        jointSphere.material as THREE.MeshStandardMaterial,
+        STUDIO_THEMES.light.skeleton.selected,
+      );
+      expect((boneCapsule.material as THREE.MeshStandardMaterial).envMap).toBe(dummyEnv);
+      expect((jointSphere.material as THREE.MeshStandardMaterial).envMap).toBe(dummyEnv);
+
+      sk.setSelected(null);
+      expectMaterialSpec(
+        jointSphere.material as THREE.MeshStandardMaterial,
+        STUDIO_THEMES.light.skeleton.joint,
+      );
+      expect((jointSphere.material as THREE.MeshStandardMaterial).envMap).toBe(dummyEnv);
+      dummyEnv.dispose();
     } finally {
-      scene.dispose();
-      disposeRobotModel(robot);
-      removeVfsTree(robot.mujoco, `/working/test_${entry.id}`);
+      sk.dispose();
     }
   });
 });

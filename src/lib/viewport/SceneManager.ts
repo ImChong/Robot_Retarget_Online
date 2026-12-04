@@ -1,28 +1,25 @@
 /**
- * Shared three.js viewport: Z-up world (MuJoCo convention), checkerboard floor,
- * soft shadows, orbit controls, resize handling and a rAF render loop.
+ * Shared three.js viewport: Z-up world (MuJoCo convention), dot-matrix
+ * Reflector floor, seamless SkyDome + FogExp2 horizon, soft shadows,
+ * orbit controls, resize handling, and an on-demand rAF render loop.
  *
  * The loop renders on demand: a frame is drawn only when something visible
  * changed — a tick callback returned `true` (playback advanced), the camera
  * moved (orbit, damping, follow-camera), objects were added to or removed from
- * the scene, the canvas resized, the theme switched, or a caller invoked
- * `invalidate()` after mutating the scene in place. An idle viewport therefore
- * costs no GPU time instead of redrawing shadows at 60 fps.
+ * the scene, the anchor moved, the canvas resized, the theme switched, or a
+ * caller invoked `invalidate()` after mutating the scene in place.
  */
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { appTheme, THEME_CHANGE_EVENT, type AppTheme } from '@/composables/useAppTheme';
 import type { RobotSceneObject } from '@/lib/mujoco/threeScene';
+import type { SkeletonView } from '@/lib/viewport/skeletonView';
 import {
   OVERLAY_LAYER,
   STAGE_LAYER,
-  STUDIO_LAYER,
   STUDIO_THEMES,
-  applyStudioLights,
-  createStudioEnvMap,
-  createStudioLightRig,
-  type StudioLightRig,
+  StudioVisualRig,
 } from '@/lib/mujoco/studioVisuals';
 
 export interface SceneManagerOptions {
@@ -30,22 +27,6 @@ export interface SceneManagerOptions {
   target?: [number, number, number];
   floor?: boolean;
 }
-
-/** Neutral greys tuned to the site palette (see src/plugins/vuetify.ts). */
-const VIEWPORT_THEMES = {
-  dark: {
-    background: 0x1f1f1f,
-    fogNear: 14,
-    fogFar: 34,
-    floor: ['#272727', '#313131'] as const,
-  },
-  light: {
-    background: 0xeceae5,
-    fogNear: 18,
-    fogFar: 42,
-    floor: ['#e8e8e4', '#dcdbd5'] as const,
-  },
-} as const;
 
 export class SceneManager {
   readonly scene: THREE.Scene;
@@ -58,26 +39,25 @@ export class SceneManager {
   private running = false;
   private clock = new THREE.Clock();
   private tickCallbacks = new Set<(dt: number) => boolean | void>();
+  private themeCallbacks = new Set<(theme: AppTheme) => void>();
   private needsRender = true;
   private shadersReady = false;
   private lastRenderAt = 0;
   private readonly renderedCamera = new THREE.Matrix4();
-  private floorMesh: THREE.Mesh | null = null;
   private themeListener: ((event: Event) => void) | null = null;
   private currentTheme: AppTheme = appTheme.value;
-  private bgColor = new THREE.Color(VIEWPORT_THEMES[appTheme.value].background);
-  private studioRig: { lights: StudioLightRig; envTarget: THREE.WebGLRenderTarget } | null = null;
-  private studioRobots = new Set<RobotSceneObject>();
+  private studioRig: StudioVisualRig;
+  private robots = new Set<RobotSceneObject>();
+  private skeletons = new Set<SkeletonView>();
+  private anchorX = 0;
+  private anchorY = 0;
 
   constructor(container: HTMLElement, options: SceneManagerOptions = {}) {
     this.container = container;
 
     this.scene = new THREE.Scene();
-    this.scene.addEventListener('childadded', this.invalidate);
-    this.scene.addEventListener('childremoved', this.onSceneChildRemoved);
-    this.applyTheme(appTheme.value);
 
-    this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 120);
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 280);
     this.camera.up.set(0, 0, 1); // Z-up
     const cp = options.cameraPos ?? [2.6, -2.6, 1.7];
     this.camera.position.set(cp[0], cp[1], cp[2]);
@@ -108,30 +88,14 @@ export class SceneManager {
     // Fired while the user orbits and while damping settles.
     this.controls.addEventListener('change', this.invalidate);
 
-    // Lights (Stage + Overlay; Layer 1 Studio robots use their own dedicated rig)
-    const hemi = new THREE.HemisphereLight(0xdfeaff, 0x30363f, 1.0);
-    hemi.position.set(0, 0, 1);
-    hemi.layers.enable(OVERLAY_LAYER);
-    this.scene.add(hemi);
+    this.studioRig = new StudioVisualRig(this.scene, this.renderer, this.camera, {
+      floor: options.floor !== false,
+      isMobile,
+    });
+    this.applyTheme(appTheme.value);
 
-    const dir = new THREE.DirectionalLight(0xffffff, 2.2);
-    dir.position.set(3, -2.5, 5);
-    dir.castShadow = true;
-    dir.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
-    dir.shadow.camera.left = -5;
-    dir.shadow.camera.right = 5;
-    dir.shadow.camera.top = 5;
-    dir.shadow.camera.bottom = -5;
-    dir.shadow.camera.near = 0.5;
-    dir.shadow.camera.far = 20;
-    dir.shadow.bias = -0.0002;
-    dir.layers.enable(OVERLAY_LAYER);
-    this.scene.add(dir);
-
-    if (options.floor !== false) {
-      this.floorMesh = makeCheckerFloor(appTheme.value);
-      this.scene.add(this.floorMesh);
-    }
+    this.scene.addEventListener('childadded', this.invalidate);
+    this.scene.addEventListener('childremoved', this.onSceneChildRemoved);
 
     this.themeListener = (event: Event) => {
       const theme = (event as CustomEvent<{ theme: AppTheme }>).detail.theme;
@@ -170,81 +134,91 @@ export class SceneManager {
     return () => this.tickCallbacks.delete(cb);
   }
 
+  getTheme(): AppTheme {
+    return this.currentTheme;
+  }
+
+  onThemeChange(cb: (theme: AppTheme) => void): () => void {
+    this.themeCallbacks.add(cb);
+    return () => this.themeCallbacks.delete(cb);
+  }
+
   /** Draw the next frame: call after changing materials, visibility or poses in place. */
   invalidate = () => {
     this.needsRender = true;
   };
 
   private onSceneChildRemoved = (event: { child: THREE.Object3D }) => {
-    for (const robot of this.studioRobots) {
+    for (const robot of this.robots) {
       if (robot.root === event.child) {
-        this.studioRobots.delete(robot);
+        this.robots.delete(robot);
+        break;
+      }
+    }
+    for (const sk of this.skeletons) {
+      if (sk.root === event.child) {
+        this.skeletons.delete(sk);
         break;
       }
     }
     this.invalidate();
   };
 
-  /** Add a MuJoCo robot scene and wire studio IBL/lighting when the robot uses it. */
+  /** Add a MuJoCo robot scene and sync its studio PBR materials to the current theme. */
   addRobotScene(robot: RobotSceneObject): void {
     this.scene.add(robot.root);
-    if (robot.usesStudioLighting) {
-      if (!this.studioRig) {
-        const spec = STUDIO_THEMES[this.currentTheme];
-        this.studioRig = {
-          lights: createStudioLightRig(this.scene, spec.lights),
-          envTarget: createStudioEnvMap(this.renderer, spec.ibl),
-        };
-      }
-      this.studioRobots.add(robot);
-      robot.applyStudioTheme(this.currentTheme, this.studioRig.envTarget.texture);
-    }
+    this.robots.add(robot);
+    robot.applyStudioTheme(this.currentTheme, this.studioRig.envTexture);
+    this.invalidate();
+  }
+
+  /** Add a BVH skeleton view and sync its studio PBR materials to the current theme. */
+  addSkeletonView(skeleton: SkeletonView): void {
+    this.scene.add(skeleton.root);
+    this.skeletons.add(skeleton);
+    skeleton.applyTheme(this.currentTheme, this.studioRig.envTexture);
+    this.invalidate();
+  }
+
+  /**
+   * Keep the SkyDome, shadow frustum, spotlight, and 2m-snapped reflector
+   * floor centered under the active character without invalidating idle frames.
+   */
+  setAnchor(x: number, y: number): void {
+    const ax = Number.isFinite(x) ? x : 0;
+    const ay = Number.isFinite(y) ? y : 0;
+    if (Math.hypot(ax - this.anchorX, ay - this.anchorY) < 1e-5) return;
+    this.anchorX = ax;
+    this.anchorY = ay;
+    this.studioRig.updateAnchor(ax, ay);
     this.invalidate();
   }
 
   private renderFrame() {
-    if (this.studioRobots.size === 0) {
-      this.renderer.autoClear = true;
-      this.renderer.shadowMap.autoUpdate = true;
-      this.renderer.toneMapping = THREE.NoToneMapping;
-      this.scene.background = this.bgColor;
-      this.camera.layers.set(STAGE_LAYER);
-      this.camera.layers.enable(OVERLAY_LAYER);
-      this.renderer.render(this.scene, this.camera);
-      this.camera.layers.set(STAGE_LAYER);
-      return;
-    }
-
     const studioSpec = STUDIO_THEMES[this.currentTheme];
 
-    // Pass 1: Stage (floor, background, fog, BVH skeleton) + G1 shadow caster on Layer 0.
+    // Pass 1: Stage (SkyDome, dot-matrix Reflector floor, spotlight, robots, BVH skeleton)
+    // with studio PMREM softbox IBL, 3-point lighting, and ACESFilmicToneMapping.
     this.renderer.autoClear = true;
     this.renderer.shadowMap.autoUpdate = true;
-    this.renderer.toneMapping = THREE.NoToneMapping;
-    this.scene.background = this.bgColor;
-    this.camera.layers.set(STAGE_LAYER);
-    for (const robot of this.studioRobots) robot.setShadowOnlyMode(true);
-    this.renderer.render(this.scene, this.camera);
-
-    // Pass 2: G1 meshes on Layer 1 with Sim2Sim studio lights, PMREM softbox IBL, and ACESFilmic.
-    this.renderer.autoClear = false;
-    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = studioSpec.toneMappingExposure;
-    this.scene.background = null;
-    this.camera.layers.set(STUDIO_LAYER);
-    for (const robot of this.studioRobots) robot.setShadowOnlyMode(false);
+    this.scene.background = this.studioRig.backgroundColor;
+    this.camera.layers.set(STAGE_LAYER);
     this.renderer.render(this.scene, this.camera);
 
-    // Pass 3: Transparent/overlay helpers on Layer 2 composited over combined depth buffer.
+    // Pass 2: Overlay helpers (correspondence lines, markers, gizmo handles, keypoint cloud).
+    this.renderer.autoClear = false;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.NoToneMapping;
+    this.scene.background = null;
     this.camera.layers.set(OVERLAY_LAYER);
     this.renderer.render(this.scene, this.camera);
 
     // Restore defaults.
     this.renderer.autoClear = true;
     this.renderer.shadowMap.autoUpdate = true;
-    this.scene.background = this.bgColor;
+    this.scene.background = this.studioRig.backgroundColor;
     this.camera.layers.set(STAGE_LAYER);
   }
 
@@ -311,15 +285,14 @@ export class SceneManager {
       window.removeEventListener(THEME_CHANGE_EVENT, this.themeListener);
       this.themeListener = null;
     }
+    this.themeCallbacks.clear();
     this.scene.removeEventListener('childadded', this.invalidate);
     this.scene.removeEventListener('childremoved', this.onSceneChildRemoved);
     this.resizeObserver.disconnect();
     this.controls.dispose();
-    this.studioRig?.envTarget.dispose();
-    this.studioRig = null;
-    this.studioRobots.clear();
-    this.renderer.dispose();
-    this.renderer.domElement.remove();
+    this.robots.clear();
+    this.skeletons.clear();
+    this.studioRig.dispose();
     this.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
@@ -327,34 +300,21 @@ export class SceneManager {
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
       else mat?.dispose();
     });
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
   }
 
   applyTheme(theme: AppTheme) {
     this.currentTheme = theme;
-    const palette = VIEWPORT_THEMES[theme];
-    this.bgColor = new THREE.Color(palette.background);
-    this.scene.background = this.bgColor;
-    this.scene.fog = new THREE.Fog(palette.background, palette.fogNear, palette.fogFar);
+    this.studioRig.applyTheme(theme);
+    for (const robot of this.robots) {
+      robot.applyStudioTheme(theme, this.studioRig.envTexture);
+    }
+    for (const sk of this.skeletons) {
+      sk.applyTheme(theme, this.studioRig.envTexture);
+    }
+    for (const cb of this.themeCallbacks) cb(theme);
     this.invalidate();
-
-    if (this.floorMesh) {
-      const floorMat = this.floorMesh.material as THREE.MeshStandardMaterial;
-      const oldMap = floorMat.map;
-      floorMat.map = makeCheckerTexture(theme);
-      floorMat.needsUpdate = true;
-      oldMap?.dispose();
-    }
-
-    if (this.studioRig) {
-      const spec = STUDIO_THEMES[theme];
-      const oldEnv = this.studioRig.envTarget;
-      this.studioRig.envTarget = createStudioEnvMap(this.renderer, spec.ibl);
-      oldEnv.dispose();
-      applyStudioLights(this.studioRig.lights, spec.lights);
-      for (const robot of this.studioRobots) {
-        robot.applyStudioTheme(theme, this.studioRig.envTarget.texture);
-      }
-    }
   }
 }
 
@@ -366,45 +326,4 @@ function cameraMoved(current: THREE.Matrix4, rendered: THREE.Matrix4): boolean {
   const b = rendered.elements;
   for (let i = 0; i < 16; i++) if (Math.abs(a[i] - b[i]) > 1e-6) return true;
   return false;
-}
-
-function makeCheckerTexture(theme: AppTheme): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const [c0, c1] = VIEWPORT_THEMES[theme].floor;
-  const n = 8;
-  const cell = size / n;
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n; j++) {
-      ctx.fillStyle = (i + j) % 2 === 0 ? c0 : c1;
-      ctx.fillRect(i * cell, j * cell, cell, cell);
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  const repeats = 14;
-  texture.repeat.set(repeats, repeats);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-function makeCheckerFloor(theme: AppTheme): THREE.Mesh {
-  const texture = makeCheckerTexture(theme);
-  const repeats = 14;
-
-  const geo = new THREE.PlaneGeometry(repeats * 2, repeats * 2);
-  const mat = new THREE.MeshStandardMaterial({
-    map: texture,
-    roughness: 0.92,
-    metalness: 0.0,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  mesh.name = 'floor';
-  return mesh; // PlaneGeometry lies in XY; with Z-up world it is already the ground
 }

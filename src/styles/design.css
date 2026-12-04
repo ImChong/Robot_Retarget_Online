@@ -19,8 +19,8 @@
   --rro-text-muted: #9b9a97;
   --rro-accent: #669eea;
   --rro-sponsor: #e2566a;
-  /* = the three.js scene background (src/lib/viewport/SceneManager.ts). */
-  --rro-viewport-bg: #1f1f1f;
+  /* = the three.js studio horizon (src/lib/mujoco/studioVisuals.ts). */
+  --rro-viewport-bg: #1b1b1b;
   /* One light source, straight above: shadows only ever fall downwards. */
   --rro-shadow-float: 0 4px 16px rgba(0, 0, 0, 0.32);
   --rro-shadow-overlay: 0 8px 24px rgba(0, 0, 0, 0.4);
@@ -54,7 +54,7 @@
   /* #787774 measured 4.47:1 on white, just under WCAG AA. */
   --rro-text-muted: #6f6e6a;
   --rro-accent: #2d74da;
-  --rro-viewport-bg: #eceae5;
+  --rro-viewport-bg: #eceae4;
   /* Tinted toward the warm ink instead of pure black. */
   --rro-shadow-float: 0 4px 16px rgba(55, 53, 47, 0.12);
   --rro-shadow-overlay: 0 8px 24px rgba(55, 53, 47, 0.16);

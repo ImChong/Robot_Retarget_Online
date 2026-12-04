@@ -7,15 +7,29 @@
  */
 
 import * as THREE from 'three';
+import type { AppTheme } from '@/composables/useAppTheme';
 import { estimateSkeletonSize, isDecorJoint, type BvhAnim } from '../bvh/parse';
-import { setOverlayLayer } from '../mujoco/studioVisuals';
+import {
+  STUDIO_THEMES,
+  setOverlayLayer,
+  type SkeletonMaterialSpec,
+} from '../mujoco/studioVisuals';
 import { blendKeypoints, frameBlendIndices } from './poseBlend';
 import { firstVisibleHit } from './scenePick';
 
-const BONE_COLOR = 0x8d99ae;
-const BONE_EMISSIVE = 0x10151c;
-const JOINT_COLOR = 0x4fc3f7;
-const SELECT_COLOR = 0xffb74d;
+function applySkeletonMaterialSpec(
+  mat: THREE.MeshStandardMaterial,
+  spec: SkeletonMaterialSpec,
+  envMap: THREE.Texture | null = null,
+): void {
+  mat.color.set(spec.color);
+  mat.emissive.set(spec.emissive ?? '#000000');
+  mat.metalness = spec.metalness;
+  mat.roughness = spec.roughness;
+  mat.envMapIntensity = spec.envMapIntensity;
+  mat.envMap = envMap;
+  mat.needsUpdate = true;
+}
 
 export interface SkeletonView {
   root: THREE.Group;
@@ -23,6 +37,8 @@ export interface SkeletonView {
   /** Interpolate between adjacent frames for smooth playback. */
   setFrameBlend(frame: number): void;
   setSelected(jointIndex: number | null): void;
+  /** Update skeleton PBR materials & IBL when the app theme changes. */
+  applyTheme(theme: AppTheme, envMap?: THREE.Texture | null): void;
   /** Extra yaw (radians) about world Z applied after the Y-up→Z-up rotation. */
   setYaw(radians: number): void;
   /** Keep a joint at a fixed world position (call after setFrame). */
@@ -40,7 +56,11 @@ export interface SkeletonView {
   dispose(): void;
 }
 
-export function buildSkeletonView(anim: BvhAnim, unitScale: number): SkeletonView {
+export function buildSkeletonView(
+  anim: BvhAnim,
+  unitScale: number,
+  initialTheme: AppTheme = 'dark',
+): SkeletonView {
   const root = new THREE.Group();
   root.name = 'bvh-skeleton';
   const coord = new THREE.Group();
@@ -62,22 +82,16 @@ export function buildSkeletonView(anim: BvhAnim, unitScale: number): SkeletonVie
   const skeletonSize = estimateSkeletonSize(anim);
   const boneRadius = Math.max(skeletonSize * 0.022, 1e-6);
 
-  const boneMat = new THREE.MeshStandardMaterial({
-    color: BONE_COLOR,
-    emissive: BONE_EMISSIVE,
-    roughness: 0.55,
-    metalness: 0.15,
-  });
-  const jointMat = new THREE.MeshStandardMaterial({
-    color: JOINT_COLOR,
-    roughness: 0.35,
-    metalness: 0.1,
-  });
-  const selectMat = new THREE.MeshStandardMaterial({
-    color: SELECT_COLOR,
-    emissive: 0x6b3c00,
-    roughness: 0.3,
-  });
+  const boneMat = new THREE.MeshStandardMaterial();
+  const jointMat = new THREE.MeshStandardMaterial();
+  const selectMat = new THREE.MeshStandardMaterial();
+  function applyTheme(theme: AppTheme, envMap: THREE.Texture | null = null) {
+    const skSpec = STUDIO_THEMES[theme].skeleton;
+    applySkeletonMaterialSpec(boneMat, skSpec.bone, envMap);
+    applySkeletonMaterialSpec(jointMat, skSpec.joint, envMap);
+    applySkeletonMaterialSpec(selectMat, skSpec.selected, envMap);
+  }
+  applyTheme(initialTheme);
   materials.push(boneMat, jointMat, selectMat);
 
   const sphereGeo = new THREE.SphereGeometry(boneRadius * 1.45, 16, 12);
@@ -242,6 +256,7 @@ export function buildSkeletonView(anim: BvhAnim, unitScale: number): SkeletonVie
     setFrame,
     setFrameBlend,
     setSelected,
+    applyTheme,
     setYaw,
     lockJointToWorld,
     getJointWorldPos,

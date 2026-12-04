@@ -42,7 +42,7 @@ export async function renderCompatPreview(
   const grid = new THREE.GridHelper(20, 80, 0x9ca3af, 0xd1d5db);
   grid.rotation.x = Math.PI / 2; // Z-up
   scene.add(grid);
-  const robotScene = buildRobotScene(robot);
+  const robotScene = buildRobotScene(robot, 'light');
   scene.add(robotScene.root);
 
   const camera = new THREE.PerspectiveCamera(35, w / h, 0.01, 100);
