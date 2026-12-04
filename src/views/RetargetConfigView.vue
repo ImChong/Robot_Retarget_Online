@@ -11,6 +11,7 @@ import { getRobotManifest, type RobotManifestEntry, type RobotModel, isRobotMode
 import { QUADRUPED_ENABLED } from '@/lib/features';
 import { motionMatchesRobot } from '@/lib/motionKind';
 import { buildRobotScene, type RobotSceneObject } from '@/lib/mujoco/threeScene';
+import { setOverlayLayer } from '@/lib/mujoco/studioVisuals';
 import { SceneManager } from '@/lib/viewport/SceneManager';
 import { buildSkeletonView, type SkeletonView } from '@/lib/viewport/skeletonView';
 import {
@@ -287,6 +288,8 @@ const robotMarker = new THREE.Mesh(markerGeo, markerMat);
 const humanMarker = new THREE.Mesh(markerGeo, markerMat);
 robotMarker.renderOrder = humanMarker.renderOrder = 12;
 robotMarker.visible = humanMarker.visible = false;
+setOverlayLayer(robotMarker);
+setOverlayLayer(humanMarker);
 let unbindTap: (() => void) | null = null;
 
 // ---- Stage arrangement: where the robot and the BVH stand (display only) ----
@@ -548,7 +551,7 @@ async function ensureRobotScene() {
     robot.mujoco.mj_kinematics(robot.model, robot.data);
     scene.update(robot.data);
     scene.root.renderOrder = 1;
-    sm.scene.add(scene.root);
+    sm.addRobotScene(scene);
     robotScene.value = scene;
     placeRobot();
     placeHuman();
@@ -664,6 +667,7 @@ function refreshLines() {
   const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
   const seg = new THREE.LineSegments(geo, mat);
   seg.renderOrder = 10;
+  setOverlayLayer(seg);
   sm.scene.add(seg);
   lines.value = seg;
 }

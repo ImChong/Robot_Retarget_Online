@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import { estimateSkeletonSize, isDecorJoint, type BvhAnim } from '../bvh/parse';
+import { setOverlayLayer } from '../mujoco/studioVisuals';
 import { blendKeypoints, frameBlendIndices } from './poseBlend';
 import { firstVisibleHit } from './scenePick';
 
@@ -274,6 +275,7 @@ export function buildKeypointCloud(names: string[], color = 0xef6c80): KeypointC
   const spheres: THREE.Mesh[] = [];
   for (let k = 0; k < K; k++) {
     const s = new THREE.Mesh(geo, mat);
+    setOverlayLayer(s);
     root.add(s);
     spheres.push(s);
   }

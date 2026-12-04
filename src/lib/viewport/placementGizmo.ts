@@ -10,6 +10,7 @@
  */
 
 import * as THREE from 'three';
+import { setOverlayLayer } from '../mujoco/studioVisuals';
 
 export type GizmoHandle = 'turn' | 'x' | 'y';
 
@@ -95,10 +96,12 @@ export function buildPlacementGizmo(radius: number): PlacementGizmo {
 
   const band = mesh(new THREE.RingGeometry(radius * 0.9, radius, 64), paint(RING_COLOR, RING_OPACITY));
   band.renderOrder = 3;
+  setOverlayLayer(band);
   dial.add(band);
   // The heading, as a thickening of the band: the mark on a dial.
   const pip = mesh(new THREE.RingGeometry(radius * 0.84, radius * 1.07, 8, 1, -0.13, 0.26), paint(RING_COLOR, 1));
   pip.renderOrder = 3;
+  setOverlayLayer(pip);
   dial.add(pip);
 
   const handles: Record<GizmoHandle, { mesh: THREE.Mesh; base: number }> = {
@@ -117,6 +120,7 @@ export function buildPlacementGizmo(radius: number): PlacementGizmo {
     arrow.rotation.z = turn;
     arrow.position.z = 0.001; // over the ring where the two cross
     arrow.renderOrder = 4;
+    setOverlayLayer(arrow);
     root.add(arrow);
     handles[axis] = { mesh: arrow, base: ARROW_OPACITY };
     const pad = mesh(axisPad(inner, outer, reach * 0.9), padMat);
