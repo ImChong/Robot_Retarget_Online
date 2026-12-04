@@ -237,6 +237,44 @@ async function main() {
       );
     }
 
+    log('step', 'audit 3D viewport touch orbit contract during active playback');
+    const vpContract = await page.evaluate(() => {
+      const vp = document.querySelector('.viewport');
+      const canvas = vp?.querySelector('canvas');
+      if (!vp || !canvas) return { ok: false, reason: 'missing viewport or canvas' };
+      const r = vp.getBoundingClientRect();
+      const cx = Math.round(r.left + r.width * 0.5);
+      const cy = Math.round(r.top + r.height * 0.55);
+      const hit = document.elementFromPoint(cx, cy);
+      const ev = new Event('touchmove', { bubbles: true, cancelable: true });
+      canvas.dispatchEvent(ev);
+      return {
+        ok: true,
+        hitTag: hit?.tagName ?? null,
+        canvasPointerEvents: getComputedStyle(canvas).pointerEvents,
+        canvasTouchAction: getComputedStyle(canvas).touchAction,
+        viewportTouchAction: getComputedStyle(vp).touchAction,
+        touchmovePrevented: ev.defaultPrevented,
+      };
+    });
+    check(vpContract.ok, vpContract.reason ?? 'missing viewport');
+    if (vpContract.ok) {
+      check(vpContract.hitTag === 'CANVAS', `viewport centre hits ${vpContract.hitTag}, expected CANVAS`);
+      check(
+        vpContract.canvasPointerEvents !== 'none',
+        `canvas pointer-events is "${vpContract.canvasPointerEvents}" during playback`,
+      );
+      check(
+        vpContract.canvasTouchAction === 'none',
+        `canvas touch-action is "${vpContract.canvasTouchAction}", expected "none"`,
+      );
+      check(
+        vpContract.viewportTouchAction === 'none',
+        `.viewport touch-action is "${vpContract.viewportTouchAction}", expected "none"`,
+      );
+      check(vpContract.touchmovePrevented, 'cancelable touchmove on canvas was not preventDefault()ed');
+    }
+
     log('step', 'tap fallback stays dormant where click works');
     await page.evaluate(() => {
       window.__clickLog = [];

@@ -1319,6 +1319,8 @@ onUnmounted(() => {
 .viewport {
   position: absolute;
   inset: 0;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 @media (max-width: 959.98px) {
   .viewport-wrap {

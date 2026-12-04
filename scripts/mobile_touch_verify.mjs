@@ -45,6 +45,8 @@ function findExecutable() {
     '/usr/local/bin/google-chrome',
   ];
   for (const c of candidates) if (existsSync(c)) return c;
+  const bundled = chromium.executablePath();
+  if (bundled && existsSync(bundled)) return bundled;
   throw new Error('No chromium found; pass --executable');
 }
 
@@ -101,11 +103,11 @@ function tapBesideDrawer(page) {
 }
 
 /**
- * A finger dragging upwards, i.e. scrolling down to what is below. Sent as raw
- * touch points so Chromium's own gesture recogniser decides what scrolls, the
- * way it does for a real finger.
+ * A finger dragging by (dx, dy) in CSS px. Sent as raw touch points so
+ * Chromium's own gesture recogniser decides what scrolls or orbits, the way it
+ * does for a real finger.
  */
-async function swipeUp(page, cdp, from, distance) {
+async function dragTouch(page, cdp, from, dx, dy, settleMs = 500) {
   const x = Math.round(from.x);
   const y = Math.round(from.y);
   const steps = 12;
@@ -113,12 +115,19 @@ async function swipeUp(page, cdp, from, distance) {
   for (let i = 1; i <= steps; i++) {
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
-      touchPoints: [{ x, y: y - Math.round((distance * i) / steps), id: 1 }],
+      touchPoints: [
+        { x: x + Math.round((dx * i) / steps), y: y + Math.round((dy * i) / steps), id: 1 },
+      ],
     });
     await page.waitForTimeout(16);
   }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(settleMs);
+}
+
+/** A finger dragging upwards, i.e. scrolling down to what is below. */
+function swipeUp(page, cdp, from, distance) {
+  return dragTouch(page, cdp, from, 0, -distance, 700);
 }
 
 async function driveToPreview(page) {
@@ -189,6 +198,121 @@ async function driveToPreview(page) {
     timeout: 300000,
   });
   await page.waitForTimeout(2500);
+}
+
+/** 0. The 3D viewport must receive finger drags and orbit without scrolling the page. */
+async function probeViewportTouch(page, cdp, label) {
+  const box = await page.locator('.viewport').boundingBox();
+  if (!check(Boolean(box), `${label}: .viewport has no bounding box`)) return null;
+  const point = { x: box.x + box.width * 0.5, y: box.y + box.height * 0.55 };
+
+  const state = await page.evaluate(({ x, y }) => {
+    const vp = document.querySelector('.viewport');
+    const canvas = vp?.querySelector('canvas');
+    const hit = document.elementFromPoint(x, y);
+    window.__vpProbe = {
+      pointerdown: 0,
+      pointermove: 0,
+      pointerup: 0,
+      pointercancel: 0,
+      touchmovePrevented: false,
+      cleanup: null,
+    };
+    if (canvas) {
+      const p = window.__vpProbe;
+      const onDown = () => { p.pointerdown += 1; };
+      const onMove = () => { p.pointermove += 1; };
+      const onUp = () => { p.pointerup += 1; };
+      const onCancel = () => { p.pointercancel += 1; };
+      const onTouchMove = (e) => {
+        if (e.defaultPrevented) p.touchmovePrevented = true;
+      };
+      canvas.addEventListener('pointerdown', onDown, { passive: true });
+      canvas.addEventListener('pointermove', onMove, { passive: true });
+      canvas.addEventListener('pointerup', onUp, { passive: true });
+      canvas.addEventListener('pointercancel', onCancel, { passive: true });
+      canvas.addEventListener('touchmove', onTouchMove, { passive: true });
+      p.cleanup = () => {
+        canvas.removeEventListener('pointerdown', onDown);
+        canvas.removeEventListener('pointermove', onMove);
+        canvas.removeEventListener('pointerup', onUp);
+        canvas.removeEventListener('pointercancel', onCancel);
+        canvas.removeEventListener('touchmove', onTouchMove);
+      };
+    }
+    return {
+      hitTag: hit?.tagName ?? null,
+      canvasPointerEvents: canvas ? getComputedStyle(canvas).pointerEvents : null,
+      canvasTouchAction: canvas ? getComputedStyle(canvas).touchAction : null,
+      viewportTouchAction: vp ? getComputedStyle(vp).touchAction : null,
+    };
+  }, point);
+
+  check(
+    state.hitTag === 'CANVAS',
+    `${label}: viewport centre hits ${state.hitTag}, expected CANVAS`,
+  );
+  check(
+    state.canvasPointerEvents !== 'none',
+    `${label}: canvas pointer-events is "${state.canvasPointerEvents}"`,
+  );
+  check(
+    state.canvasTouchAction === 'none',
+    `${label}: canvas touch-action is "${state.canvasTouchAction}", expected "none"`,
+  );
+  check(
+    state.viewportTouchAction === 'none',
+    `${label}: .viewport touch-action is "${state.viewportTouchAction}", expected "none"`,
+  );
+
+  await dragTouch(page, cdp, point, 70, -100, 400);
+  const dragResult = await page.evaluate(() => {
+    const p = window.__vpProbe;
+    p?.cleanup?.();
+    delete window.__vpProbe;
+    return {
+      pointerdown: p?.pointerdown ?? 0,
+      pointermove: p?.pointermove ?? 0,
+      pointerup: p?.pointerup ?? 0,
+      pointercancel: p?.pointercancel ?? 0,
+      touchmovePrevented: p?.touchmovePrevented ?? false,
+      scrollY: window.scrollY,
+    };
+  });
+
+  check(dragResult.pointerdown >= 1, `${label}: canvas missed pointerdown (${dragResult.pointerdown})`);
+  check(dragResult.pointermove >= 5, `${label}: canvas missed pointermove (${dragResult.pointermove})`);
+  check(dragResult.pointerup >= 1, `${label}: canvas missed pointerup (${dragResult.pointerup})`);
+  check(dragResult.pointercancel === 0, `${label}: canvas got pointercancel (${dragResult.pointercancel})`);
+  check(dragResult.touchmovePrevented, `${label}: touchmove on canvas was not preventDefault()'d`);
+  check(dragResult.scrollY === 0, `${label}: dragging viewport scrolled window (scrollY=${dragResult.scrollY})`);
+  return point;
+}
+
+async function checkViewportOrbit(page, cdp, shot) {
+  log('check', '3D viewport receives touch drag during playback and orbits when dragged');
+  const point = await probeViewportTouch(page, cdp, 'preview');
+  if (!point) return;
+
+  const playBtn = page.locator('.playback-bar .v-btn').nth(1);
+  await tap(page, playBtn);
+  await page.waitForTimeout(300);
+
+  const viewportLoc = page.locator('.viewport');
+  const beforeBuf = await viewportLoc.screenshot();
+  await shot('viewport-before-orbit.png');
+
+  await dragTouch(page, cdp, point, 80, -90, 400);
+  const scrollAfter = await page.evaluate(() => window.scrollY);
+  check(scrollAfter === 0, `preview orbit drag scrolled window (scrollY=${scrollAfter})`);
+
+  const afterBuf = await viewportLoc.screenshot();
+  await shot('viewport-after-orbit.png');
+  check(!beforeBuf.equals(afterBuf), 'dragging across the paused 3D preview did not change the rendered camera view');
+
+  // Resume playback so the following panel/metrics checks still run during playback.
+  await tap(page, playBtn);
+  await page.waitForTimeout(300);
 }
 
 /** 1. The metrics panel must be reachable end to end by scrolling. */
@@ -351,6 +475,20 @@ async function checkPanel(page, shot) {
   await shot('panel-dismissed.png');
 }
 
+/** 4. Step 4 Post-Process viewport must also keep touch orbit alive during playback. */
+async function checkPostProcessViewport(page, cdp, shot) {
+  log('check', 'post-process 3D viewport receives touch drag during playback');
+  await tap(page, page.locator('.bottom-nav').getByRole('button', { name: /动作后处理/ }));
+  await page.waitForFunction(
+    () => location.hash.includes('postprocess') && Boolean(document.querySelector('.compare-hud')) && Boolean(document.querySelector('.viewport canvas')),
+    null,
+    { timeout: 60000 },
+  );
+  await page.waitForTimeout(1000);
+  await probeViewportTouch(page, cdp, 'postprocess');
+  await shot('postprocess-viewport.png');
+}
+
 async function runPass(browser, { suppressMouse, label }) {
   log('pass', label);
   const context = await browser.newContext({
@@ -376,9 +514,11 @@ async function runPass(browser, { suppressMouse, label }) {
       throw err;
     });
     await shot('preview.png');
+    await checkViewportOrbit(page, cdp, shot);
     await checkMetricsScroll(page, cdp, shot);
     await checkResizeHandle(page, cdp, shot);
     await checkPanel(page, shot);
+    await checkPostProcessViewport(page, cdp, shot);
   } finally {
     const fatal = errors.filter((e) => !e.includes('favicon') && !e.includes('GroupMarkerNotSet'));
     if (fatal.length) {
