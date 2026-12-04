@@ -31,14 +31,19 @@ function expectMaterialSpec(
 }
 
 describe('Unitree G1 part-role classification (ImChong.github.io#140)', () => {
-  it('classifies neutral shell, dark frame, chest logo, visor, rubber hands, and ankle pitch links', () => {
+  it('classifies neutral shell, dark frame, chest logo, visor, hands (rubber & Dex3), and ankle pitch links', () => {
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'torso_link')).toBe('shell');
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'pelvis_contour_link')).toBe('shell');
+    expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'left_wrist_yaw_link')).toBe('shell');
     expect(classifyG1Part([0.2, 0.2, 0.2, 1], 'pelvis')).toBe('frame');
     expect(classifyG1Part([0.2, 0.2, 0.2, 1], 'logo_link')).toBe('frame');
     expect(classifyG1Part([0.2, 0.2, 0.2, 1], 'head_link')).toBe('visor');
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'left_rubber_hand')).toBe('frame');
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'right_rubber_hand')).toBe('frame');
+    expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'left_hand_palm_link')).toBe('frame');
+    expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'left_hand_thumb_0_link')).toBe('frame');
+    expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'right_hand_index_1_link')).toBe('frame');
+    expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'right_hand_middle_1_link')).toBe('frame');
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'left_ankle_pitch_link')).toBe('frame');
     expect(classifyG1Part([0.7, 0.7, 0.7, 1], 'right_ankle_pitch_link')).toBe('frame');
   });
@@ -161,6 +166,14 @@ describe('Unitree G1 studio robot scene', () => {
       const ankleRollMeshes = scene.bodyGroups.get(robot.bodyIds.get('left_ankle_roll_link')!)!
         .children as THREE.Mesh[];
       const torsoMeshes = scene.bodyGroups.get(robot.bodyIds.get('torso_link')!)!.children as THREE.Mesh[];
+      const leftWristMeshes = scene.bodyGroups.get(robot.bodyIds.get('left_wrist_yaw_link')!)!
+        .children as THREE.Mesh[];
+      const leftThumbMeshes = scene.bodyGroups.get(robot.bodyIds.get('left_hand_thumb_0_link')!)!
+        .children as THREE.Mesh[];
+      const leftIndexMeshes = scene.bodyGroups.get(robot.bodyIds.get('left_hand_index_1_link')!)!
+        .children as THREE.Mesh[];
+      const rightMiddleMeshes = scene.bodyGroups.get(robot.bodyIds.get('right_hand_middle_1_link')!)!
+        .children as THREE.Mesh[];
 
       // pelvis: material="black" mesh="pelvis" + default material="metal" mesh="pelvis_contour_link"
       expectMaterialSpec(pelvisMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
@@ -172,6 +185,20 @@ describe('Unitree G1 studio robot scene', () => {
       expectMaterialSpec(torsoMeshes[0].material as THREE.MeshStandardMaterial, dark.shell);
       expectMaterialSpec(torsoMeshes[1].material as THREE.MeshStandardMaterial, dark.frame);
       expectMaterialSpec(torsoMeshes[2].material as THREE.MeshStandardMaterial, dark.visor);
+      // wrists stay satin shell while Dex3 palms and fingers are black frame
+      expectMaterialSpec(leftWristMeshes[0].material as THREE.MeshStandardMaterial, dark.shell);
+      expectMaterialSpec(leftWristMeshes[1].material as THREE.MeshStandardMaterial, dark.frame);
+      expectMaterialSpec(leftThumbMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
+      expectMaterialSpec(leftIndexMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
+      expectMaterialSpec(rightMiddleMeshes[0].material as THREE.MeshStandardMaterial, dark.frame);
+
+      scene.applyStudioTheme('light', null);
+      const light = STUDIO_THEMES.light.robot;
+      expectMaterialSpec(leftWristMeshes[0].material as THREE.MeshStandardMaterial, light.shell);
+      expectMaterialSpec(leftWristMeshes[1].material as THREE.MeshStandardMaterial, light.frame);
+      expectMaterialSpec(leftThumbMeshes[0].material as THREE.MeshStandardMaterial, light.frame);
+      expectMaterialSpec(leftIndexMeshes[0].material as THREE.MeshStandardMaterial, light.frame);
+      expectMaterialSpec(rightMiddleMeshes[0].material as THREE.MeshStandardMaterial, light.frame);
     } finally {
       scene.dispose();
       disposeRobotModel(robot);

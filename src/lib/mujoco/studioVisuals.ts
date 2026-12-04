@@ -146,7 +146,7 @@ export function isUnitreeG1Model(robot: RobotModel): boolean {
 
 /**
  * Classify a Unitree G1 mesh geom into a visual PBR role matching `ImChong.github.io#140`:
- * - `*_rubber_hand` and `*_ankle_pitch_link` -> matte-satin charcoal `frame`
+ * - `*_rubber_hand`, Dex3 `*_hand_*`, and `*_ankle_pitch_link` -> matte-satin charcoal `frame`
  * - `logo_link` / `*logo*` -> matte-satin charcoal `frame`
  * - `head_link` / `*visor*` -> glossy dark `visor`
  * - non-neutral chromatic colors -> `chromatic` (preserving original color)
@@ -163,7 +163,7 @@ export function classifyG1Part(
   if (alpha < 0.99) return 'translucent';
 
   const name = String(meshOrBodyName ?? '').toLowerCase();
-  if (name.includes('rubber_hand') || name.includes('ankle_pitch_link')) return 'frame';
+  if (/(?:^|_)hand(?:_|$)/.test(name) || name.includes('ankle_pitch_link')) return 'frame';
 
   const maxRgb = Math.max(r, g, b);
   const minRgb = Math.min(r, g, b);
