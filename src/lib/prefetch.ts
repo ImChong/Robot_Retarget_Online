@@ -8,6 +8,7 @@
  * robot loader as before).
  */
 import { getRobotManifest } from '@/lib/mujoco/runtime';
+import { prefetchMujocoModule } from '@/lib/mujoco/loadMujoco';
 import { loadPlotly } from '@/composables/usePlotlyChart';
 
 interface NetworkInformationLike {
@@ -43,7 +44,7 @@ export function prefetchViewport() {
 /** A motion is loaded on the BVH page: the config page is the next step. */
 export function prefetchConfigStep() {
   prefetchOnce('config', () =>
-    Promise.all([import('@/views/RetargetConfigView.vue'), import('mujoco-js'), getRobotManifest()]),
+    Promise.all([import('@/views/RetargetConfigView.vue'), prefetchMujocoModule(), getRobotManifest()]),
   );
 }
 

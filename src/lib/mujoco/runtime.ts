@@ -4,6 +4,8 @@
  * Uses the official `mujoco-js` bindings (google-deepmind/mujoco wasm build).
  */
 
+import { loadMujocoFactory } from './loadMujoco';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type MujocoModule = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -18,13 +20,17 @@ let activeRobotKey: string | null = null;
 export function getMujoco(): Promise<MujocoModule> {
   if (!mujocoPromise) {
     mujocoPromise = (async () => {
-      const mod = await import('mujoco-js');
-      const mujoco = await mod.default();
+      const loadMujoco = await loadMujocoFactory();
+      const mujoco = await loadMujoco();
       mujocoInstance = mujoco;
       mujoco.FS.mkdir('/working');
       mujoco.FS.mount(mujoco.MEMFS, { root: '.' }, '/working');
       return mujoco;
-    })();
+    })().catch((err) => {
+      mujocoPromise = null;
+      mujocoInstance = null;
+      throw err;
+    });
   }
   return mujocoPromise;
 }

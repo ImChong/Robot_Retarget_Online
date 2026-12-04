@@ -26,6 +26,8 @@ import {
   type MotionKind,
 } from '@/lib/motionKind';
 import type { RobotManifestEntry } from '@/lib/mujoco/runtime';
+import { checkDeploymentStale, isModuleLoadError, reloadOnceForStaleDeploy } from '@/lib/moduleLoader';
+import { t } from '@/i18n';
 import { useMotionStore } from './motion';
 
 export type RetargetStatus = 'idle' | 'loading-robot' | 'running' | 'done' | 'error';
@@ -292,7 +294,14 @@ export const useRetargetStore = defineStore('retarget', {
           this.status = 'idle';
         } else {
           this.status = 'error';
-          this.errorMessage = err instanceof Error ? err.message : String(err);
+          if (isModuleLoadError(err)) {
+            void checkDeploymentStale().then((stale) => {
+              if (stale) reloadOnceForStaleDeploy();
+            });
+            this.errorMessage = t('mujocoLoadFailed');
+          } else {
+            this.errorMessage = err instanceof Error ? err.message : String(err);
+          }
         }
       } finally {
         this.abortController = null;

@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
 import { isPageReload, workflowRouteRedirect } from '@/lib/navigation';
+import { checkDeploymentStale, isModuleLoadError, reloadOnceForStaleDeploy } from '@/lib/moduleLoader';
 import { useMotionStore } from '@/stores/motion';
 import { useRetargetStore } from '@/stores/retarget';
 // Every visit (and every reload) lands on the BVH page, so it ships with the
@@ -43,6 +44,13 @@ router.beforeEach((to) => {
   const motion = useMotionStore();
   const retarget = useRetargetStore();
   return workflowRouteRedirect(to.name, motion.hasMotion, retarget.hasHistory);
+});
+
+router.onError((err) => {
+  if (!isModuleLoadError(err)) return;
+  void checkDeploymentStale().then((stale) => {
+    if (stale) reloadOnceForStaleDeploy();
+  });
 });
 
 // Pinia state is in-memory only — after a full reload, config/preview would be empty.

@@ -190,7 +190,12 @@ let viewportReady: Promise<void> | null = null;
  * it never pays for one. three.js itself is prefetched at idle (see onMounted).
  */
 function ensureViewport(): Promise<void> {
-  viewportReady ??= createViewport();
+  if (!viewportReady) {
+    viewportReady = createViewport().catch((err) => {
+      viewportReady = null;
+      throw err;
+    });
+  }
   return viewportReady;
 }
 

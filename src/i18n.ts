@@ -167,6 +167,11 @@ const messages: Record<string, { zh: string; en: string }> = {
   },
   robotLoadComplete: { zh: '机器人模型加载完成', en: 'Robot model loaded' },
   loadingMujoco: { zh: '正在初始化 MuJoCo (WASM)…', en: 'Initializing MuJoCo (WASM)…' },
+  mujocoLoadFailed: {
+    zh: 'MuJoCo 模块加载失败，请检查网络后重试',
+    en: 'Failed to load MuJoCo module. Check your connection and retry.',
+  },
+  retry: { zh: '重试', en: 'Retry' },
   globalParams: { zh: '全局参数', en: 'Global parameters' },
   actualHumanHeight: { zh: '人体实际身高 (m)', en: 'Actual human height (m)' },
   heightAssumption: { zh: '配置假设身高 (m)', en: 'Config height assumption (m)' },
