@@ -77,7 +77,37 @@ void locale.value;
     <v-app-bar :height="56" flat class="site-header">
       <div class="header-inner">
         <router-link :to="{ name: 'bvh' }" class="site-title" :aria-label="t('appTitleBilingual')">
-          <span class="site-title-mark" aria-hidden="true"><v-icon :icon="icons.brandMark" size="16" /></span>
+          <svg
+            class="site-brand-mark"
+            viewBox="0 0 32 32"
+            fill="none"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M4.5 22L16 17.2L27.5 22L16 26.8Z"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M10.4 19.6L21.6 24.4M21.6 19.6L10.4 24.4"
+              stroke="currentColor"
+              stroke-opacity="0.32"
+              stroke-width="1.45"
+              stroke-linecap="round"
+            />
+            <path
+              d="M16 9.5V15.4M10.2 12.2L16 10.4L21.8 8.4M16 15.4L12.4 21.4M16 15.4L19.6 20.6"
+              stroke="var(--rro-accent)"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <circle cx="16" cy="6.2" r="2" fill="var(--rro-accent)" />
+            <circle cx="10.2" cy="12.2" r="1.8" fill="var(--rro-accent)" />
+            <circle cx="21.8" cy="8.4" r="1.8" fill="var(--rro-accent)" />
+          </svg>
           <span class="site-title-text">{{ t('appTitleBilingual') }}</span>
         </router-link>
 
@@ -241,22 +271,16 @@ void locale.value;
   color: var(--rro-accent);
 }
 
-.site-title-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.site-brand-mark {
+  width: 1.5em;
+  height: 1.5em;
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  background: rgb(var(--v-theme-primary));
-  color: rgb(var(--v-theme-on-primary));
-  font-size: 16px;
+  display: block;
   transition: transform var(--rro-dur-move) var(--rro-ease);
 }
 
-.site-title:hover .site-title-mark {
-  transform: rotate(180deg);
+.site-title:hover .site-brand-mark {
+  transform: translateY(-1px);
 }
 
 .site-title-text {

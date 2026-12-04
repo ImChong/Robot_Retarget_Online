@@ -11,6 +11,7 @@ import type { AppTheme } from '@/composables/useAppTheme';
 import { estimateSkeletonSize, isDecorJoint, type BvhAnim } from '../bvh/parse';
 import {
   STUDIO_THEMES,
+  createFrostedGrainTexture,
   setOverlayLayer,
   type SkeletonMaterialSpec,
 } from '../mujoco/studioVisuals';
@@ -21,6 +22,7 @@ function applySkeletonMaterialSpec(
   mat: THREE.MeshStandardMaterial,
   spec: SkeletonMaterialSpec,
   envMap: THREE.Texture | null = null,
+  bumpMap: THREE.Texture | null = null,
 ): void {
   mat.color.set(spec.color);
   mat.emissive.set(spec.emissive ?? '#000000');
@@ -28,6 +30,9 @@ function applySkeletonMaterialSpec(
   mat.roughness = spec.roughness;
   mat.envMapIntensity = spec.envMapIntensity;
   mat.envMap = envMap;
+  const bumpScale = spec.bumpScale ?? 0;
+  mat.bumpMap = bumpScale > 0 ? bumpMap : null;
+  mat.bumpScale = bumpScale;
   mat.needsUpdate = true;
 }
 
@@ -82,14 +87,15 @@ export function buildSkeletonView(
   const skeletonSize = estimateSkeletonSize(anim);
   const boneRadius = Math.max(skeletonSize * 0.022, 1e-6);
 
+  const frostedBumpMap = createFrostedGrainTexture();
   const boneMat = new THREE.MeshStandardMaterial();
   const jointMat = new THREE.MeshStandardMaterial();
   const selectMat = new THREE.MeshStandardMaterial();
   function applyTheme(theme: AppTheme, envMap: THREE.Texture | null = null) {
     const skSpec = STUDIO_THEMES[theme].skeleton;
-    applySkeletonMaterialSpec(boneMat, skSpec.bone, envMap);
-    applySkeletonMaterialSpec(jointMat, skSpec.joint, envMap);
-    applySkeletonMaterialSpec(selectMat, skSpec.selected, envMap);
+    applySkeletonMaterialSpec(boneMat, skSpec.bone, envMap, frostedBumpMap);
+    applySkeletonMaterialSpec(jointMat, skSpec.joint, envMap, frostedBumpMap);
+    applySkeletonMaterialSpec(selectMat, skSpec.selected, envMap, frostedBumpMap);
   }
   applyTheme(initialTheme);
   materials.push(boneMat, jointMat, selectMat);
@@ -247,6 +253,7 @@ export function buildSkeletonView(
   function dispose() {
     for (const g of geometries) g.dispose();
     for (const m of materials) m.dispose();
+    frostedBumpMap.dispose();
     root.removeFromParent();
   }
 
