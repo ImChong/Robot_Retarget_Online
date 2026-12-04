@@ -14,7 +14,12 @@ let plotlyLoad: Promise<PlotlyModule> | null = null;
  * start the download while the retarget is still solving.
  */
 export function loadPlotly(): Promise<PlotlyModule> {
-  if (!plotlyLoad) plotlyLoad = import('plotly.js-basic-dist-min');
+  if (!plotlyLoad) {
+    plotlyLoad = import('plotly.js-basic-dist-min').catch((err) => {
+      plotlyLoad = null;
+      throw err;
+    });
+  }
   return plotlyLoad;
 }
 

@@ -30,9 +30,9 @@ export default defineConfig({
     chunkSizeWarningLimit: 12000,
     rollupOptions: {
       output: {
-        // NOTE: do not force mujoco-js into a manual chunk — it must stay a
-        // purely dynamic chunk so the 11 MB wasm bundle is not modulepreloaded
-        // on first paint.
+        // NOTE: mujoco-js is loaded via a standalone `?url` asset in the browser
+        // (`src/lib/mujoco/loadMujoco.ts`) so it stays decoupled from Rollup's
+        // chunk graph and never enters the first-paint modulepreload.
         manualChunks(id) {
           if (!id.includes('node_modules') || id.includes('mujoco-js')) return undefined;
           // Libraries that are only ever imported lazily keep chunks of their own:

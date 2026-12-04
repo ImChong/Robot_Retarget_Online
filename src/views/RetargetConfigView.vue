@@ -41,6 +41,7 @@ import EngineToggle from '@/components/EngineToggle.vue';
 import WorkflowNavBar from '@/components/WorkflowNavBar.vue';
 import { downloadBlob } from '@/lib/export/motion';
 import { prefetchPreviewStep } from '@/lib/prefetch';
+import { checkDeploymentStale, isModuleLoadError, reloadOnceForStaleDeploy } from '@/lib/moduleLoader';
 import { onViewportTap, type ViewportTap } from '@/lib/viewport/viewportTap';
 import { nearestScreenAnchor, type ScreenAnchor } from '@/lib/viewport/scenePick';
 import {
@@ -87,6 +88,7 @@ const LOADING_STRIP_HIDE_MS = 2500;
 type LoadingStripState = 'loading' | 'success' | 'error';
 const stripVisible = ref(false);
 const stripState = ref<LoadingStripState>('loading');
+const stripRetryable = ref(false);
 const loadingText = ref('');
 let hideStripTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -97,10 +99,11 @@ function clearHideStripTimer() {
   }
 }
 
-function showLoadingStrip(state: LoadingStripState, text: string) {
+function showLoadingStrip(state: LoadingStripState, text: string, retryable = false) {
   clearHideStripTimer();
   stripVisible.value = true;
   stripState.value = state;
+  stripRetryable.value = state === 'error' && retryable;
   loadingText.value = text;
 }
 
@@ -108,12 +111,14 @@ function scheduleHideStrip() {
   clearHideStripTimer();
   hideStripTimer = setTimeout(() => {
     stripVisible.value = false;
+    stripRetryable.value = false;
     hideStripTimer = null;
   }, LOADING_STRIP_HIDE_MS);
 }
 
 function onLoadingStripAfterLeave() {
   loadingText.value = '';
+  stripRetryable.value = false;
 }
 const showLines = ref(true);
 const showHuman = ref(true);
@@ -583,7 +588,14 @@ async function ensureRobotScene() {
       loadTotal > 0 ? `${t('robotLoadComplete')} (${loadTotal}/${loadTotal})` : t('robotLoadComplete');
     scheduleHideStrip();
   } catch (err) {
-    showLoadingStrip('error', err instanceof Error ? err.message : String(err));
+    if (isModuleLoadError(err)) {
+      void checkDeploymentStale().then((stale) => {
+        if (stale) reloadOnceForStaleDeploy();
+      });
+      showLoadingStrip('error', t('mujocoLoadFailed'), true);
+    } else {
+      showLoadingStrip('error', err instanceof Error ? err.message : String(err), true);
+    }
   }
 }
 
@@ -743,7 +755,14 @@ async function onCustomUrdfImported(successKey = 'urdfImportSuccess') {
     showLoadingStrip('success', t(successKey));
     scheduleHideStrip();
   } catch (err) {
-    showLoadingStrip('error', err instanceof Error ? err.message : String(err));
+    if (isModuleLoadError(err)) {
+      void checkDeploymentStale().then((stale) => {
+        if (stale) reloadOnceForStaleDeploy();
+      });
+      showLoadingStrip('error', t('mujocoLoadFailed'), true);
+    } else {
+      showLoadingStrip('error', err instanceof Error ? err.message : String(err), true);
+    }
   }
 }
 
@@ -1231,7 +1250,17 @@ onUnmounted(() => {
             role="status"
           >
             <v-progress-circular v-if="stripState === 'loading'" indeterminate size="12" width="2" class="mr-2" />
-            {{ loadingText }}
+            <span class="loading-strip__text">{{ loadingText }}</span>
+            <v-btn
+              v-if="stripState === 'error' && stripRetryable"
+              class="loading-strip__retry"
+              size="x-small"
+              variant="tonal"
+              color="error"
+              @click="ensureRobotScene"
+            >
+              {{ t('retry') }}
+            </v-btn>
           </div>
         </Transition>
       </div>
@@ -1362,6 +1391,7 @@ onUnmounted(() => {
   z-index: 5;
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   max-width: calc(100% - 24px);
   padding: 8px 12px;
   border-radius: var(--rro-radius);
@@ -1381,8 +1411,15 @@ onUnmounted(() => {
   color: rgb(var(--v-theme-success));
 }
 .loading-strip--error {
+  pointer-events: auto;
   border-color: rgba(var(--v-theme-error), 0.5);
   color: rgb(var(--v-theme-error));
+}
+.loading-strip__text {
+  min-width: 0;
+}
+.loading-strip__retry {
+  flex: none;
 }
 .viewport--over-handle {
   cursor: grab;
@@ -1452,7 +1489,8 @@ onUnmounted(() => {
 }
 @media (pointer: coarse), (hover: none) {
   .v-application .stage-tools .v-btn,
-  .v-application .arrange-panel .v-btn {
+  .v-application .arrange-panel .v-btn,
+  .v-application .loading-strip__retry.v-btn {
     min-width: var(--rro-tap-target);
     min-height: var(--rro-tap-target);
   }
