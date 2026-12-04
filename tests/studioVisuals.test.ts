@@ -13,6 +13,7 @@ import {
   classifyG1Part,
   classifyRobotPart,
   createFrostedGrainTexture,
+  drawDotMatrixCanvas,
   isUnitreeG1Model,
   snapFloorCoordinate,
 } from '../src/lib/mujoco/studioVisuals';
@@ -53,6 +54,135 @@ describe('Studio themes & dot-matrix specs (Sim2Sim PR #193/#197)', () => {
     expect(snapFloorCoordinate(1.1)).toBe(2);
     expect(snapFloorCoordinate(-1.1)).toBe(-2);
     expect(snapFloorCoordinate(Number.NaN)).toBe(0);
+  });
+
+  it('applies Scheme A floor palette and draws seamless 1m grid + wrapped 0.25m dot matrix', () => {
+    expect(STUDIO_THEMES.light.floor).toMatchObject({
+      base: '#c9c6be',
+      grid: '#8c8980',
+      dotMinor: '#737068',
+      dotMajor: '#47453f',
+    });
+    expect(STUDIO_THEMES.dark.floor).toMatchObject({
+      base: '#16181c',
+      grid: '#272e3b',
+      dotMinor: '#3a4559',
+      dotMajor: '#536382',
+    });
+
+    const rectCalls: Array<{ x: number; y: number; w: number; h: number; fillStyle: string }> = [];
+    const lineStrokes: Array<{
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+      strokeStyle: string;
+      lineWidth: number;
+      globalAlpha: number;
+    }> = [];
+    const arcFills: Array<{ x: number; y: number; r: number; fillStyle: string }> = [];
+
+    let curMove: { x: number; y: number } | null = null;
+    let curLine: { x: number; y: number } | null = null;
+    let curArc: { x: number; y: number; r: number } | null = null;
+
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      fillRect(x: number, y: number, w: number, h: number) {
+        rectCalls.push({ x, y, w, h, fillStyle: String(this.fillStyle) });
+      },
+      beginPath() {
+        curMove = null;
+        curLine = null;
+        curArc = null;
+      },
+      moveTo(x: number, y: number) {
+        curMove = { x, y };
+      },
+      lineTo(x: number, y: number) {
+        curLine = { x, y };
+      },
+      stroke() {
+        if (curMove && curLine) {
+          lineStrokes.push({
+            x0: curMove.x,
+            y0: curMove.y,
+            x1: curLine.x,
+            y1: curLine.y,
+            strokeStyle: String(this.strokeStyle),
+            lineWidth: this.lineWidth,
+            globalAlpha: this.globalAlpha,
+          });
+        }
+      },
+      arc(x: number, y: number, r: number) {
+        curArc = { x, y, r };
+      },
+      fill() {
+        if (curArc) {
+          arcFills.push({
+            x: curArc.x,
+            y: curArc.y,
+            r: curArc.r,
+            fillStyle: String(this.fillStyle),
+          });
+        }
+      },
+    };
+
+    const mockCanvas = {
+      width: 0,
+      height: 0,
+      getContext: (type: string) => (type === '2d' ? ctx : null),
+    } as unknown as HTMLCanvasElement;
+
+    drawDotMatrixCanvas(mockCanvas, STUDIO_THEMES.dark.floor);
+
+    expect(mockCanvas.width).toBe(1024);
+    expect(mockCanvas.height).toBe(1024);
+    expect(rectCalls[0]).toEqual({
+      x: 0,
+      y: 0,
+      w: 1024,
+      h: 1024,
+      fillStyle: STUDIO_THEMES.dark.floor.base,
+    });
+    expect(ctx.globalAlpha).toBe(1);
+
+    // 1.0m grid at [0, 512, 1024] vertically + horizontally = 6 strokes.
+    expect(lineStrokes).toHaveLength(6);
+    for (const s of lineStrokes) {
+      expect(s.strokeStyle).toBe(STUDIO_THEMES.dark.floor.grid);
+      expect(s.lineWidth).toBe(3);
+      expect(s.globalAlpha).toBeCloseTo(0.88, 6);
+    }
+    expect(lineStrokes.map((s) => [s.x0, s.y0, s.x1, s.y1])).toEqual([
+      [0, 0, 0, 1024],
+      [0, 0, 1024, 0],
+      [512, 0, 512, 1024],
+      [0, 512, 1024, 512],
+      [1024, 0, 1024, 1024],
+      [0, 1024, 1024, 1024],
+    ]);
+
+    // Closed 9x9 lattice = 81 dots: 9 major (radius 6.2) + 72 minor (radius 3.6).
+    expect(arcFills).toHaveLength(81);
+    const majorDots = arcFills.filter((d) => d.fillStyle === STUDIO_THEMES.dark.floor.dotMajor);
+    const minorDots = arcFills.filter((d) => d.fillStyle === STUDIO_THEMES.dark.floor.dotMinor);
+    expect(majorDots).toHaveLength(9);
+    expect(minorDots).toHaveLength(72);
+    for (const d of majorDots) expect(d.r).toBeCloseTo(6.2, 6);
+    for (const d of minorDots) expect(d.r).toBeCloseTo(3.6, 6);
+
+    // Both major and minor dots wrap to 1024 edges for seamless RepeatWrapping.
+    expect(minorDots).toContainEqual({ x: 1024, y: 128, r: 3.6, fillStyle: STUDIO_THEMES.dark.floor.dotMinor });
+    expect(minorDots).toContainEqual({ x: 128, y: 1024, r: 3.6, fillStyle: STUDIO_THEMES.dark.floor.dotMinor });
+    expect(majorDots).toContainEqual({ x: 1024, y: 0, r: 6.2, fillStyle: STUDIO_THEMES.dark.floor.dotMajor });
+    expect(majorDots).toContainEqual({ x: 0, y: 1024, r: 6.2, fillStyle: STUDIO_THEMES.dark.floor.dotMajor });
+    expect(majorDots).toContainEqual({ x: 1024, y: 1024, r: 6.2, fillStyle: STUDIO_THEMES.dark.floor.dotMajor });
   });
 });
 

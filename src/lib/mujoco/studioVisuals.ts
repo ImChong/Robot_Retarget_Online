@@ -1,7 +1,7 @@
 /**
  * Unified 3D studio visual system (Z-up, Three.js r177), aligned with
  * `ImChong/Robot_Learning_Sim2Sim_Online` (PR #193 & PR #197) and
- * `ImChong/ImChong.github.io#140`.
+ * `ImChong/ImChong.github.io` (#140 & #143 Scheme A dot-matrix + 1m grid floor).
  *
  * Provides:
  * - Dark (Proposal B: charcoal dot-matrix) & Light (Proposal D warm paper + B dot-matrix) themes
@@ -126,10 +126,10 @@ export const STUDIO_THEMES: Record<AppTheme, StudioThemeSpec> = {
     toneMappingExposure: 1.0,
     floor: {
       style: 'dot-matrix',
-      base: '#a7a399',
-      grid: '#959086',
-      dotMinor: '#7f7a70',
-      dotMajor: '#5c574e',
+      base: '#c9c6be',
+      grid: '#8c8980',
+      dotMinor: '#737068',
+      dotMajor: '#47453f',
       roughness: 0.84,
       metalness: 0.0,
       reflectivity: 0.1,
@@ -191,10 +191,10 @@ export const STUDIO_THEMES: Record<AppTheme, StudioThemeSpec> = {
     toneMappingExposure: 1.04,
     floor: {
       style: 'dot-matrix',
-      base: '#171717',
-      grid: '#232322',
-      dotMinor: '#42423f',
-      dotMajor: '#696864',
+      base: '#16181c',
+      grid: '#272e3b',
+      dotMinor: '#3a4559',
+      dotMajor: '#536382',
       roughness: 0.78,
       metalness: 0.0,
       reflectivity: 0.13,
@@ -383,7 +383,7 @@ export function snapFloorCoordinate(value: number, tileSize = 2): number {
   return Math.round(v / tileSize) * tileSize;
 }
 
-function drawDotMatrixCanvas(canvas: HTMLCanvasElement, floorSpec: StudioFloorSpec): void {
+export function drawDotMatrixCanvas(canvas: HTMLCanvasElement, floorSpec: StudioFloorSpec): void {
   canvas.width = 1024;
   canvas.height = 1024;
   const ctx = canvas.getContext('2d');
@@ -406,11 +406,11 @@ function drawDotMatrixCanvas(canvas: HTMLCanvasElement, floorSpec: StudioFloorSp
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle 1.0m hairline grid across the 2.0m tile.
+  // Crisp 1.0m grid across the 2.0m tile (include both 0 and 1024 seams for seamless RepeatWrapping).
   ctx.strokeStyle = floorSpec.grid;
-  ctx.globalAlpha = 0.7;
-  ctx.lineWidth = 2;
-  for (const p0 of [0, 512]) {
+  ctx.globalAlpha = 0.88;
+  ctx.lineWidth = 3;
+  for (const p0 of [0, 512, 1024]) {
     ctx.beginPath();
     ctx.moveTo(p0, 0);
     ctx.lineTo(p0, 1024);
@@ -422,31 +422,29 @@ function drawDotMatrixCanvas(canvas: HTMLCanvasElement, floorSpec: StudioFloorSp
   }
   ctx.globalAlpha = 1.0;
 
-  // Dot-matrix calibration markers every 0.25m (128px).
+  // Dot-matrix calibration markers every 0.25m (128px), wrapped at 1024 edges.
   for (let ix = 0; ix < 1024; ix += 128) {
     for (let iy = 0; iy < 1024; iy += 128) {
       const isMajor = ix % 512 === 0 && iy % 512 === 0;
       ctx.fillStyle = isMajor ? floorSpec.dotMajor : floorSpec.dotMinor;
-      const radius = isMajor ? 4.4 : 2.6;
+      const radius = isMajor ? 6.2 : 3.6;
       ctx.beginPath();
       ctx.arc(ix, iy, radius, 0, Math.PI * 2);
       ctx.fill();
-      if (isMajor) {
-        if (ix === 0) {
-          ctx.beginPath();
-          ctx.arc(1024, iy, radius, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        if (iy === 0) {
-          ctx.beginPath();
-          ctx.arc(ix, 1024, radius, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        if (ix === 0 && iy === 0) {
-          ctx.beginPath();
-          ctx.arc(1024, 1024, radius, 0, Math.PI * 2);
-          ctx.fill();
-        }
+      if (ix === 0) {
+        ctx.beginPath();
+        ctx.arc(1024, iy, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (iy === 0) {
+        ctx.beginPath();
+        ctx.arc(ix, 1024, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (ix === 0 && iy === 0) {
+        ctx.beginPath();
+        ctx.arc(1024, 1024, radius, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }
