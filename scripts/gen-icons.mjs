@@ -22,7 +22,6 @@ const ICONS = {
   arrowCounterClockwise: ['arrow-counter-clockwise', 'regular'],
   arrowSquareOut: ['arrow-square-out', 'regular'],
   arrowsOutCardinal: ['arrows-out-cardinal', 'regular'],
-  arrowsClockwiseBold: ['arrows-clockwise', 'bold'],
   caretDown: ['caret-down', 'regular'],
   caretLeft: ['caret-left', 'regular'],
   caretRight: ['caret-right', 'regular'],

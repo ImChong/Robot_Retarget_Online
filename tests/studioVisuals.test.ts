@@ -12,6 +12,7 @@ import {
   STUDIO_THEMES,
   classifyG1Part,
   classifyRobotPart,
+  createFrostedGrainTexture,
   isUnitreeG1Model,
   snapFloorCoordinate,
 } from '../src/lib/mujoco/studioVisuals';
@@ -42,8 +43,8 @@ describe('Studio themes & dot-matrix specs (Sim2Sim PR #193/#197)', () => {
     expect(STUDIO_THEMES.light.floor.spotlight).toBeNull();
     expect(STUDIO_THEMES.dark.robot.shell.color).toBe('#e6e5e0');
     expect(STUDIO_THEMES.light.robot.shell.color).toBe('#c4c9d1');
-    expect(STUDIO_THEMES.dark.skeleton.bone.color).toBe('#9aa6b8');
-    expect(STUDIO_THEMES.light.skeleton.bone.color).toBe('#5b6370');
+    expect(STUDIO_THEMES.dark.skeleton.bone.color).toBe('#4e5664');
+    expect(STUDIO_THEMES.light.skeleton.bone.color).toBe('#464d59');
   });
 
   it('snaps floor anchor coordinates to integer multiples of 2m tiles', () => {
@@ -345,7 +346,15 @@ Frame Time: 0.033333
 0 0 0 0 0 0 0 0 0 0 0 0
 `;
 
-  it('applies Dark and Light studio materials across bone, joint, and selected spheres', () => {
+  it('applies frosted graphite matte Dark and Light studio materials across bone, joint, and selected spheres', () => {
+    const texA = createFrostedGrainTexture(32);
+    const texB = createFrostedGrainTexture(32);
+    expect(texA.wrapS).toBe(THREE.RepeatWrapping);
+    expect(texA.wrapT).toBe(THREE.RepeatWrapping);
+    expect(texA.image.data).toEqual(texB.image.data);
+    texA.dispose();
+    texB.dispose();
+
     const anim = parseBvh(BVH);
     const sk = buildSkeletonView(anim, 0.01, 'dark');
     try {
@@ -357,14 +366,15 @@ Frame Time: 0.033333
         (obj) => (obj as THREE.Mesh).geometry?.type === 'CapsuleGeometry',
       ) as THREE.Mesh;
 
-      expectMaterialSpec(
-        boneCapsule.material as THREE.MeshStandardMaterial,
-        STUDIO_THEMES.dark.skeleton.bone,
-      );
-      expectMaterialSpec(
-        jointSphere.material as THREE.MeshStandardMaterial,
-        STUDIO_THEMES.dark.skeleton.joint,
-      );
+      const darkBoneMat = boneCapsule.material as THREE.MeshStandardMaterial;
+      const darkJointMat = jointSphere.material as THREE.MeshStandardMaterial;
+      expectMaterialSpec(darkBoneMat, STUDIO_THEMES.dark.skeleton.bone);
+      expectMaterialSpec(darkJointMat, STUDIO_THEMES.dark.skeleton.joint);
+      expect(darkBoneMat.emissive.getHex()).toBe(0x000000);
+      expect(darkBoneMat.roughness).toBeGreaterThanOrEqual(0.7);
+      expect(darkBoneMat.envMapIntensity).toBeLessThanOrEqual(0.35);
+      expect(darkBoneMat.bumpMap).toBeInstanceOf(THREE.DataTexture);
+      expect(darkBoneMat.bumpScale).toBeCloseTo(STUDIO_THEMES.dark.skeleton.bone.bumpScale!, 6);
 
       sk.setSelected(0);
       expectMaterialSpec(
@@ -374,15 +384,14 @@ Frame Time: 0.033333
 
       const dummyEnv = new THREE.Texture();
       sk.applyTheme('light', dummyEnv);
-      expectMaterialSpec(
-        boneCapsule.material as THREE.MeshStandardMaterial,
-        STUDIO_THEMES.light.skeleton.bone,
-      );
+      expectMaterialSpec(darkBoneMat, STUDIO_THEMES.light.skeleton.bone);
       expectMaterialSpec(
         jointSphere.material as THREE.MeshStandardMaterial,
         STUDIO_THEMES.light.skeleton.selected,
       );
-      expect((boneCapsule.material as THREE.MeshStandardMaterial).envMap).toBe(dummyEnv);
+      expect(darkBoneMat.bumpMap).toBeInstanceOf(THREE.DataTexture);
+      expect(darkBoneMat.bumpScale).toBeCloseTo(STUDIO_THEMES.light.skeleton.bone.bumpScale!, 6);
+      expect(darkBoneMat.envMap).toBe(dummyEnv);
       expect((jointSphere.material as THREE.MeshStandardMaterial).envMap).toBe(dummyEnv);
 
       sk.setSelected(null);
@@ -390,6 +399,7 @@ Frame Time: 0.033333
         jointSphere.material as THREE.MeshStandardMaterial,
         STUDIO_THEMES.light.skeleton.joint,
       );
+      expect((jointSphere.material as THREE.MeshStandardMaterial).bumpMap).toBeInstanceOf(THREE.DataTexture);
       expect((jointSphere.material as THREE.MeshStandardMaterial).envMap).toBe(dummyEnv);
       dummyEnv.dispose();
     } finally {

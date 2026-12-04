@@ -61,6 +61,7 @@ export interface SkeletonMaterialSpec {
   metalness: number;
   roughness: number;
   envMapIntensity: number;
+  bumpScale?: number;
 }
 
 export interface StudioSkeletonSpec {
@@ -145,9 +146,30 @@ export const STUDIO_THEMES: Record<AppTheme, StudioThemeSpec> = {
       translucent: { metalness: 0.1, roughness: 0.25, envMapIntensity: 0.6 },
     },
     skeleton: {
-      bone: { color: '#5b6370', emissive: '#000000', metalness: 0.26, roughness: 0.36, envMapIntensity: 0.82 },
-      joint: { color: '#1947c2', metalness: 0.24, roughness: 0.28, envMapIntensity: 0.88 },
-      selected: { color: '#e68a00', emissive: '#5a3200', metalness: 0.2, roughness: 0.3, envMapIntensity: 0.7 },
+      bone: {
+        color: '#464d59',
+        emissive: '#000000',
+        metalness: 0.05,
+        roughness: 0.8,
+        envMapIntensity: 0.22,
+        bumpScale: 0.0024,
+      },
+      joint: {
+        color: '#1e50b5',
+        emissive: '#000000',
+        metalness: 0.06,
+        roughness: 0.74,
+        envMapIntensity: 0.24,
+        bumpScale: 0.0024,
+      },
+      selected: {
+        color: '#d47400',
+        emissive: '#261000',
+        metalness: 0.05,
+        roughness: 0.7,
+        envMapIntensity: 0.25,
+        bumpScale: 0.002,
+      },
     },
     lights: {
       key: { color: '#fffdf8', intensity: 1.38 },
@@ -189,9 +211,30 @@ export const STUDIO_THEMES: Record<AppTheme, StudioThemeSpec> = {
       translucent: { metalness: 0.1, roughness: 0.25, envMapIntensity: 0.6 },
     },
     skeleton: {
-      bone: { color: '#9aa6b8', emissive: '#0c1016', metalness: 0.24, roughness: 0.36, envMapIntensity: 0.85 },
-      joint: { color: '#5b9cf6', metalness: 0.28, roughness: 0.28, envMapIntensity: 0.92 },
-      selected: { color: '#ffb74d', emissive: '#6b3c00', metalness: 0.2, roughness: 0.3, envMapIntensity: 0.7 },
+      bone: {
+        color: '#4e5664',
+        emissive: '#000000',
+        metalness: 0.06,
+        roughness: 0.78,
+        envMapIntensity: 0.28,
+        bumpScale: 0.0024,
+      },
+      joint: {
+        color: '#2e68c9',
+        emissive: '#000000',
+        metalness: 0.08,
+        roughness: 0.72,
+        envMapIntensity: 0.3,
+        bumpScale: 0.0024,
+      },
+      selected: {
+        color: '#d9822b',
+        emissive: '#2a1200',
+        metalness: 0.06,
+        roughness: 0.68,
+        envMapIntensity: 0.3,
+        bumpScale: 0.002,
+      },
     },
     lights: {
       key: { color: '#fffcf7', intensity: 1.85 },
@@ -438,6 +481,33 @@ function createSpotlightTexture(): THREE.CanvasTexture {
     ctx.fillRect(0, 0, 256, 256);
   }
   const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Tileable deterministic bead-blasted micro-grain bump texture for frosted
+ * matte skeleton PBR (Node + browser safe, no DOM canvas dependency).
+ */
+export function createFrostedGrainTexture(size = 128): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  let seed = 1337;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < size * size; i++) {
+    const grain = Math.max(0, Math.min(255, Math.round(128 + (nextRand() + nextRand() - 1) * 55)));
+    const idx = i * 4;
+    data[idx] = grain;
+    data[idx + 1] = grain;
+    data[idx + 2] = grain;
+    data[idx + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
   tex.needsUpdate = true;
   return tex;
 }

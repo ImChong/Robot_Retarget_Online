@@ -71,7 +71,6 @@ export const icons = {
   zoomOut: ph('magnifyingGlassMinus'),
   dragHandle: ph('dotsSix'),
   magicWand: ph('magicWand'),
-  brandMark: ph('arrowsClockwiseBold'),
   openExternal: ph('arrowSquareOut'),
   gallery: ph('squaresFour'),
   search: ph('magnifyingGlass'),
