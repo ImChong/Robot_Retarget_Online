@@ -404,6 +404,8 @@ onUnmounted(() => {
 .viewport {
   position: absolute;
   inset: 0;
+  touch-action: none;
+  overscroll-behavior: none;
   /* The scene's own background, shown until the viewport is created on demand. */
   background: var(--rro-viewport-bg);
 }

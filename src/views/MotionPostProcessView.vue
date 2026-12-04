@@ -15,7 +15,6 @@ import { buildRobotScene, type RobotSceneObject } from '@/lib/mujoco/threeScene'
 import { SceneManager } from '@/lib/viewport/SceneManager';
 import { usePlayback } from '@/composables/usePlayback';
 import { blendQpos } from '@/lib/viewport/poseBlend';
-import { isCoarsePointerDevice } from '@/lib/plotlyTouch';
 import { downloadBlob, exportCsv, exportJson, exportNpz } from '@/lib/export/motion';
 import {
   exportPostProcessReportJson,
@@ -33,7 +32,6 @@ const { mdAndUp } = useDisplay();
 const store = useRetargetStore();
 const ppStore = usePostProcessStore();
 const playback = usePlayback();
-const touchUi = isCoarsePointerDevice();
 
 const viewportEl = ref<HTMLElement | null>(null);
 const sceneManager = shallowRef<SceneManager | null>(null);
@@ -48,7 +46,6 @@ const panelOpen = ref(false);
 const rawFrameNonFinite = ref(false);
 const isViewActive = ref(false);
 const currentFrame = computed(() => Math.floor(playback.frameIndex.value));
-const passTouchToOverlays = computed(() => touchUi && playback.state.playing);
 
 let setupSeq = 0;
 let displayedHistoryId: string | null = null;
@@ -307,12 +304,6 @@ function onExportReport() {
   downloadBlob(exportPostProcessReportJson(entry, session.config, session.output), `${base}.json`);
 }
 
-function syncCanvasTouchTarget() {
-  const canvas = sceneManager.value?.renderer.domElement;
-  if (!canvas || !touchUi) return;
-  canvas.style.pointerEvents = playback.state.playing ? 'none' : 'auto';
-}
-
 watch(viewMode, () => {
   posedFrame = Number.NaN;
   applyFrame(playback.poseFrame.value);
@@ -325,7 +316,6 @@ watch(
     if (id && isViewActive.value) void setupPostProcessScene();
   },
 );
-watch(() => playback.state.playing, syncCanvasTouchTarget);
 watch(mdAndUp, () => sceneManager.value?.resize());
 watch(panelOpen, () => nextTick(() => sceneManager.value?.resize()));
 
@@ -346,7 +336,6 @@ onMounted(() => {
   });
   sm.start();
   sceneManager.value = sm;
-  syncCanvasTouchTarget();
   if (store.activeHistoryId) void setupPostProcessScene();
 });
 
@@ -772,11 +761,7 @@ onUnmounted(() => {
     <div class="main-col d-flex flex-column flex-grow-1">
       <div class="viewport-stack flex-grow-1">
         <div class="viewport-wrap">
-          <div
-            ref="viewportEl"
-            class="viewport"
-            :class="{ 'viewport--pass-touch': passTouchToOverlays }"
-          />
+          <div ref="viewportEl" class="viewport" />
         </div>
         <div class="viewport-overlays">
           <WorkflowNavBar />
@@ -861,17 +846,13 @@ onUnmounted(() => {
   inset: 0;
   overflow: hidden;
   z-index: 0;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 .viewport :deep(canvas) {
   position: absolute;
   inset: 0;
   z-index: 0;
-}
-@media (pointer: coarse), (hover: none) {
-  .viewport--pass-touch,
-  .viewport--pass-touch :deep(canvas) {
-    pointer-events: none !important;
-  }
 }
 .compare-hud {
   position: absolute;

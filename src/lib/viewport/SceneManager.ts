@@ -28,6 +28,29 @@ export interface SceneManagerOptions {
   floor?: boolean;
 }
 
+/**
+ * Lock touch gestures on a WebGL viewport and its canvas so single-finger orbit
+ * and two-finger pinch never fall back to WebKit page scrolling or rubber-banding.
+ */
+export function attachViewportTouchGuard(
+  container: HTMLElement,
+  canvas: HTMLElement,
+): () => void {
+  for (const el of [container, canvas]) {
+    el.style.touchAction = 'none';
+    el.style.overscrollBehavior = 'none';
+    el.style.setProperty('-webkit-user-select', 'none');
+    el.style.userSelect = 'none';
+  }
+  const onTouchMove = (e: TouchEvent) => {
+    if (e.cancelable) e.preventDefault();
+  };
+  canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+  return () => {
+    canvas.removeEventListener('touchmove', onTouchMove);
+  };
+}
+
 export class SceneManager {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
@@ -51,6 +74,7 @@ export class SceneManager {
   private skeletons = new Set<SkeletonView>();
   private anchorX = 0;
   private anchorY = 0;
+  private detachTouchGuard: () => void;
 
   constructor(container: HTMLElement, options: SceneManagerOptions = {}) {
     this.container = container;
@@ -78,6 +102,7 @@ export class SceneManager {
     canvas.style.zIndex = '0';
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.detachTouchGuard = attachViewportTouchGuard(container, canvas);
     const t = options.target ?? [0, 0, 0.8];
     this.controls.target.set(t[0], t[1], t[2]);
     this.controls.enableDamping = true;
@@ -290,6 +315,7 @@ export class SceneManager {
     this.scene.removeEventListener('childremoved', this.onSceneChildRemoved);
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    this.detachTouchGuard();
     this.robots.clear();
     this.skeletons.clear();
     this.studioRig.dispose();

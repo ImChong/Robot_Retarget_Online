@@ -9,7 +9,7 @@ import {
   jointIndexByName,
   VIEWPORT_ANCHOR,
 } from '../src/lib/viewport/sceneAlignment';
-import type { SceneManager } from '../src/lib/viewport/SceneManager';
+import { attachViewportTouchGuard, type SceneManager } from '../src/lib/viewport/SceneManager';
 
 const MINI_BVH = `HIERARCHY
 ROOT Hips
@@ -136,5 +136,84 @@ describe('horizontalYaw', () => {
   it('returns ±π/2 for facing ±X', () => {
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
     expect(Math.abs(horizontalYaw(q))).toBeCloseTo(Math.PI / 2, 4);
+  });
+});
+
+describe('attachViewportTouchGuard', () => {
+  function fakeElement() {
+    const props = new Map<string, string>();
+    const style = new Proxy(
+      {
+        touchAction: '',
+        overscrollBehavior: '',
+        userSelect: '',
+        setProperty: (name: string, value: string) => {
+          props.set(name, value);
+        },
+        getPropertyValue: (name: string) => props.get(name) ?? '',
+      },
+      {
+        set(target, key, value) {
+          Reflect.set(target, key, value);
+          return true;
+        },
+      },
+    );
+    const listeners = new Map<string, Array<{ fn: (e: unknown) => void; options?: AddEventListenerOptions }>>();
+    return {
+      style,
+      addEventListener(type: string, fn: (e: unknown) => void, options?: AddEventListenerOptions) {
+        const list = listeners.get(type) ?? [];
+        list.push({ fn, options });
+        listeners.set(type, list);
+      },
+      removeEventListener(type: string, fn: (e: unknown) => void) {
+        const list = listeners.get(type);
+        if (!list) return;
+        listeners.set(
+          type,
+          list.filter((entry) => entry.fn !== fn),
+        );
+      },
+      listeners,
+      dispatch(type: string, event: unknown) {
+        for (const entry of listeners.get(type) ?? []) {
+          entry.fn(event);
+        }
+      },
+    };
+  }
+
+  it('locks touch-action, overscroll-behavior, and selection on container and canvas', () => {
+    const container = fakeElement();
+    const canvas = fakeElement();
+
+    const detach = attachViewportTouchGuard(
+      container as unknown as HTMLElement,
+      canvas as unknown as HTMLElement,
+    );
+
+    for (const el of [container, canvas]) {
+      expect(el.style.touchAction).toBe('none');
+      expect(el.style.overscrollBehavior).toBe('none');
+      expect(el.style.getPropertyValue('-webkit-user-select')).toBe('none');
+      expect(el.style.userSelect).toBe('none');
+    }
+
+    const touchmoveListeners = canvas.listeners.get('touchmove') ?? [];
+    expect(touchmoveListeners).toHaveLength(1);
+    expect(touchmoveListeners[0].options).toEqual({ passive: false });
+
+    let prevented = 0;
+    canvas.dispatch('touchmove', { cancelable: true, preventDefault: () => { prevented += 1; } });
+    expect(prevented).toBe(1);
+
+    canvas.dispatch('touchmove', { cancelable: false, preventDefault: () => { prevented += 1; } });
+    expect(prevented).toBe(1);
+
+    detach();
+    expect(canvas.listeners.get('touchmove') ?? []).toHaveLength(0);
+    canvas.dispatch('touchmove', { cancelable: true, preventDefault: () => { prevented += 1; } });
+    expect(prevented).toBe(1);
   });
 });

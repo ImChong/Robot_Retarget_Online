@@ -24,7 +24,6 @@ import MetricsPanel from '@/components/MetricsPanel.vue';
 import WorkflowNavBar from '@/components/WorkflowNavBar.vue';
 import { blendQpos } from '@/lib/viewport/poseBlend';
 import { exportCsv, exportJson, exportNpz, downloadBlob } from '@/lib/export/motion';
-import { isCoarsePointerDevice } from '@/lib/plotlyTouch';
 
 const { t } = useI18n();
 const router = useRouter();
@@ -32,7 +31,6 @@ const { mdAndUp } = useDisplay();
 const motion = useMotionStore();
 const store = useRetargetStore();
 const playback = usePlayback();
-const touchUi = isCoarsePointerDevice();
 
 const viewportEl = ref<HTMLElement | null>(null);
 const sceneManager = shallowRef<SceneManager | null>(null);
@@ -43,8 +41,6 @@ const showGhost = ref(true);
 const followCamera = ref(true);
 const panelOpen = ref(false);
 const currentFrame = computed(() => playback.frameIndex.value);
-/** iOS WebKit: an actively rendering WebGL canvas can steal touches from HTML overlays. */
-const passTouchToOverlays = computed(() => touchUi && playback.state.playing);
 const isViewActive = ref(false);
 let setupSeq = 0;
 let displayedHistoryId: string | null = null;
@@ -211,14 +207,6 @@ watch(
 watch(mdAndUp, () => sceneManager.value?.resize());
 watch(panelOpen, () => nextTick(() => sceneManager.value?.resize()));
 
-function syncCanvasTouchTarget() {
-  const canvas = sceneManager.value?.renderer.domElement;
-  if (!canvas || !touchUi) return;
-  canvas.style.pointerEvents = playback.state.playing ? 'none' : 'auto';
-}
-
-watch(() => playback.state.playing, syncCanvasTouchTarget);
-
 function onMetricsResize() {
   nextTick(() => sceneManager.value?.resize());
 }
@@ -236,7 +224,6 @@ onMounted(() => {
   });
   sm.start();
   sceneManager.value = sm;
-  syncCanvasTouchTarget();
   if (store.activeHistoryId) void setupResultScene();
 });
 
@@ -340,11 +327,7 @@ onUnmounted(() => {
     <div class="main-col d-flex flex-column flex-grow-1">
       <div class="viewport-stack flex-grow-1">
         <div class="viewport-wrap">
-          <div
-            ref="viewportEl"
-            class="viewport"
-            :class="{ 'viewport--pass-touch': passTouchToOverlays }"
-          />
+          <div ref="viewportEl" class="viewport" />
         </div>
         <div class="viewport-overlays">
           <WorkflowNavBar />
@@ -403,17 +386,13 @@ onUnmounted(() => {
   inset: 0;
   overflow: hidden;
   z-index: 0;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 .viewport :deep(canvas) {
   position: absolute;
   inset: 0;
   z-index: 0;
-}
-@media (pointer: coarse), (hover: none) {
-  .viewport--pass-touch,
-  .viewport--pass-touch :deep(canvas) {
-    pointer-events: none !important;
-  }
 }
 .export-secondary {
   display: grid;
