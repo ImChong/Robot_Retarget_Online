@@ -92,7 +92,7 @@ async function setupResultScene() {
 
   robotScene.value?.dispose();
   const scene = buildRobotScene(robot);
-  sm.scene.add(scene.root);
+  sm.addRobotScene(scene);
   robotScene.value = scene;
 
   ghost.value?.dispose();

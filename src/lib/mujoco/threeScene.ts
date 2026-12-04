@@ -7,8 +7,17 @@
  */
 
 import * as THREE from 'three';
-import type { MjData, MjModel, MujocoModule, RobotModel } from './runtime';
+import type { AppTheme } from '@/composables/useAppTheme';
+import type { MjData, MjModel, RobotModel } from './runtime';
 import { firstVisibleHit } from '../viewport/scenePick';
+import {
+  STUDIO_LAYER,
+  STUDIO_THEMES,
+  applyG1MaterialSpec,
+  classifyG1Part,
+  isUnitreeG1Model,
+  type RobotPartRole,
+} from './studioVisuals';
 
 const GEOM_SPHERE = 2;
 const GEOM_CAPSULE = 3;
@@ -23,8 +32,13 @@ const HIGHLIGHT_EMISSIVE = 0x8a4d00;
 export interface RobotSceneObject {
   root: THREE.Group;
   bodyGroups: Map<number, THREE.Group>;
+  readonly usesStudioLighting: boolean;
   update(data: MjData): void;
   setOpacity(alpha: number): void;
+  /** Update studio PBR materials & IBL when the app theme changes (no-op for non-studio robots). */
+  applyStudioTheme(theme: AppTheme, envMap: THREE.Texture | null): void;
+  /** Swap materials for Stage-pass shadow casting without drawing studio shading on Layer 0. */
+  setShadowOnlyMode(shadowOnly: boolean): void;
   /** Body (MuJoCo id) under a ray, from its visual geoms. */
   pickBody(raycaster: THREE.Raycaster): { bodyId: number; distance: number } | null;
   /** Tint one body's visual geoms as selected (null clears). */
@@ -32,22 +46,40 @@ export interface RobotSceneObject {
   dispose(): void;
 }
 
-export function buildRobotScene(robot: RobotModel): RobotSceneObject {
+interface StudioMeshEntry {
+  mesh: THREE.Mesh;
+  role: RobotPartRole;
+  origRgba: readonly [number, number, number, number];
+  material: THREE.MeshStandardMaterial;
+}
+
+export function buildRobotScene(
+  robot: RobotModel,
+  initialTheme: AppTheme = 'dark',
+): RobotSceneObject {
   const { mujoco, model } = robot;
-  void mujoco;
+  const useStudio = isUnitreeG1Model(robot);
   const root = new THREE.Group();
   root.name = `robot:${robot.id}`;
 
   const bodyGroups = new Map<number, THREE.Group>();
+  const bodyMaterials = new Map<number, THREE.MeshStandardMaterial[]>();
   for (let b = 1; b < model.nbody; b++) {
     const group = new THREE.Group();
     group.name = robot.bodyNames[b];
     bodyGroups.set(b, group);
+    bodyMaterials.set(b, []);
     root.add(group); // flat: world transforms come from data.xpos/xquat
   }
 
   const meshCache = new Map<number, THREE.BufferGeometry>();
   const materials: THREE.MeshStandardMaterial[] = [];
+  const studioEntries: StudioMeshEntry[] = [];
+  const shadowCasterMat = useStudio
+    ? new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, toneMapped: false })
+    : null;
+  const initialStudioRobotSpec = STUDIO_THEMES[initialTheme].robot;
+  const meshObjType = mujoco?.mjtObj?.mjOBJ_MESH?.value;
 
   const geomBodyid = model.geom_bodyid as Int32Array;
   const geomType = model.geom_type as Int32Array;
@@ -58,12 +90,30 @@ export function buildRobotScene(robot: RobotModel): RobotSceneObject {
   const geomQuat = model.geom_quat as Float64Array;
   const geomRgba = model.geom_rgba as Float32Array;
   const geomDataid = model.geom_dataid as Int32Array;
+  const geomMatid = model.geom_matid as Int32Array | undefined;
+  const matRgba = model.mat_rgba as Float32Array | undefined;
 
   for (let g = 0; g < model.ngeom; g++) {
     const b = geomBodyid[g];
     if (b === 0) continue; // worldbody geoms (none expected)
     if (geomContype[g] !== 0 || geomConaffinity[g] !== 0) continue; // collision geom
-    const alpha = geomRgba[g * 4 + 3];
+
+    const matId = useStudio && geomMatid && matRgba ? geomMatid[g] : -1;
+    const origRgba: [number, number, number, number] =
+      matId >= 0 && matRgba
+        ? [
+            matRgba[matId * 4],
+            matRgba[matId * 4 + 1],
+            matRgba[matId * 4 + 2],
+            matRgba[matId * 4 + 3],
+          ]
+        : [
+            geomRgba[g * 4],
+            geomRgba[g * 4 + 1],
+            geomRgba[g * 4 + 2],
+            geomRgba[g * 4 + 3],
+          ];
+    const alpha = origRgba[3];
     if (alpha <= 0.001) continue;
 
     const type = geomType[g];
@@ -73,6 +123,7 @@ export function buildRobotScene(robot: RobotModel): RobotSceneObject {
 
     let geometry: THREE.BufferGeometry | null = null;
     let scale: [number, number, number] | null = null;
+    let partName = robot.bodyNames[b];
     switch (type) {
       case GEOM_SPHERE:
         geometry = new THREE.SphereGeometry(sx, 24, 16);
@@ -104,6 +155,9 @@ export function buildRobotScene(robot: RobotModel): RobotSceneObject {
           geometry = buildMeshGeometry(model, meshId);
           meshCache.set(meshId, geometry);
         }
+        if (meshObjType !== undefined && typeof mujoco?.mj_id2name === 'function') {
+          partName = mujoco.mj_id2name(model, meshObjType, meshId) || partName;
+        }
         break;
       }
       default:
@@ -111,18 +165,31 @@ export function buildRobotScene(robot: RobotModel): RobotSceneObject {
     }
     if (!geometry) continue;
 
-    const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(geomRgba[g * 4], geomRgba[g * 4 + 1], geomRgba[g * 4 + 2]),
-      transparent: alpha < 1,
-      opacity: alpha,
-      metalness: 0.25,
-      roughness: 0.6,
-    });
+    let material: THREE.MeshStandardMaterial;
+    let role: RobotPartRole | null = null;
+    if (useStudio) {
+      role = classifyG1Part(origRgba, partName);
+      material = new THREE.MeshStandardMaterial();
+      applyG1MaterialSpec(material, role, origRgba, initialStudioRobotSpec, null, 1);
+    } else {
+      material = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(origRgba[0], origRgba[1], origRgba[2]),
+        transparent: alpha < 1,
+        opacity: alpha,
+        metalness: 0.25,
+        roughness: 0.6,
+      });
+    }
     materials.push(material);
+    bodyMaterials.get(b)?.push(material);
 
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = !useStudio;
+    if (useStudio && role) {
+      mesh.layers.enable(STUDIO_LAYER);
+      studioEntries.push({ mesh, role, origRgba, material });
+    }
     mesh.position.set(geomPos[g * 3], geomPos[g * 3 + 1], geomPos[g * 3 + 2]);
     mesh.quaternion.set(
       geomQuat[g * 4 + 1],
@@ -148,11 +215,41 @@ export function buildRobotScene(robot: RobotModel): RobotSceneObject {
     }
   }
 
+  let opacityScale = 1;
+
   function setOpacity(alphaScale: number) {
+    opacityScale = alphaScale;
+    if (useStudio) {
+      for (const entry of studioEntries) {
+        const baseAlpha = entry.role === 'translucent' ? entry.origRgba[3] : 1;
+        const effectiveAlpha = baseAlpha * opacityScale;
+        entry.material.transparent = effectiveAlpha < 0.999;
+        entry.material.opacity = effectiveAlpha;
+        entry.material.depthWrite = effectiveAlpha >= 0.999;
+        entry.mesh.castShadow = opacityScale >= 0.99;
+      }
+      return;
+    }
     for (const m of materials) {
       m.transparent = alphaScale < 1;
       m.opacity = alphaScale;
       m.depthWrite = alphaScale >= 1;
+    }
+  }
+
+  function applyStudioTheme(theme: AppTheme, envMap: THREE.Texture | null) {
+    if (!useStudio) return;
+    const robotSpec = STUDIO_THEMES[theme].robot;
+    for (const entry of studioEntries) {
+      applyG1MaterialSpec(entry.material, entry.role, entry.origRgba, robotSpec, envMap, opacityScale);
+      entry.mesh.castShadow = opacityScale >= 0.99;
+    }
+  }
+
+  function setShadowOnlyMode(shadowOnly: boolean) {
+    if (!useStudio || !shadowCasterMat) return;
+    for (const entry of studioEntries) {
+      entry.mesh.material = shadowOnly ? shadowCasterMat : entry.material;
     }
   }
 
@@ -166,10 +263,9 @@ export function buildRobotScene(robot: RobotModel): RobotSceneObject {
 
   let highlighted: number | null = null;
   function tintBody(bodyId: number, hex: number) {
-    bodyGroups.get(bodyId)?.traverse((o) => {
-      const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-      if ((o as THREE.Mesh).isMesh && mat?.emissive) mat.emissive.setHex(hex);
-    });
+    for (const mat of bodyMaterials.get(bodyId) ?? []) {
+      mat.emissive.setHex(hex);
+    }
   }
   function setHighlightedBody(bodyId: number | null) {
     if (bodyId === highlighted) return;
@@ -180,11 +276,23 @@ export function buildRobotScene(robot: RobotModel): RobotSceneObject {
 
   function dispose() {
     for (const m of materials) m.dispose();
+    shadowCasterMat?.dispose();
     for (const geo of meshCache.values()) geo.dispose();
     root.removeFromParent();
   }
 
-  return { root, bodyGroups, update, setOpacity, pickBody, setHighlightedBody, dispose };
+  return {
+    root,
+    bodyGroups,
+    usesStudioLighting: useStudio,
+    update,
+    setOpacity,
+    applyStudioTheme,
+    setShadowOnlyMode,
+    pickBody,
+    setHighlightedBody,
+    dispose,
+  };
 }
 
 function buildMeshGeometry(model: MjModel, meshId: number): THREE.BufferGeometry {
@@ -198,6 +306,17 @@ function buildMeshGeometry(model: MjModel, meshId: number): THREE.BufferGeometry
     vertAdr * 3,
     (vertAdr + vertNum) * 3,
   );
+  for (let i = 0; i < normals.length; i += 3) {
+    const nx = normals[i];
+    const ny = normals[i + 1];
+    const nz = normals[i + 2];
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-5) {
+      normals[i] = nx / len;
+      normals[i + 1] = ny / len;
+      normals[i + 2] = nz / len;
+    }
+  }
   const faces = (model.mesh_face as Int32Array).slice(faceAdr * 3, (faceAdr + faceNum) * 3);
 
   const geometry = new THREE.BufferGeometry();

@@ -150,8 +150,8 @@ async function setupPostProcessScene() {
 
   const rawObj = buildRobotScene(robot);
   const procObj = buildRobotScene(robot);
-  sm.scene.add(rawObj.root);
-  sm.scene.add(procObj.root);
+  sm.addRobotScene(rawObj);
+  sm.addRobotScene(procObj);
   rawScene.value = rawObj;
   processedScene.value = procObj;
 
