@@ -291,6 +291,7 @@ robotMarker.visible = humanMarker.visible = false;
 setOverlayLayer(robotMarker);
 setOverlayLayer(humanMarker);
 let unbindTap: (() => void) | null = null;
+let unsubscribeTheme: (() => void) | null = null;
 
 // ---- Stage arrangement: where the robot and the BVH stand (display only) ----
 //
@@ -337,6 +338,22 @@ function placeHuman() {
   }
 }
 
+function updateStageAnchor() {
+  const sm = sceneManager.value;
+  if (!sm) return;
+  const hasRobot = Boolean(robotScene.value);
+  const hasHuman = Boolean(skeleton.value);
+  if (hasRobot && hasHuman) {
+    sm.setAnchor((places.robot.x + places.human.x) * 0.5, (places.robot.y + places.human.y) * 0.5);
+  } else if (hasRobot) {
+    sm.setAnchor(places.robot.x, places.robot.y);
+  } else if (hasHuman) {
+    sm.setAnchor(places.human.x, places.human.y);
+  } else {
+    sm.setAnchor(0, 0);
+  }
+}
+
 function figureRoot(member: StageMember): THREE.Object3D | null {
   return (member === 'robot' ? robotScene.value?.root : skeleton.value?.root) ?? null;
 }
@@ -368,6 +385,7 @@ function setPlace(member: StageMember, next: FloorPlace) {
   places[member] = next;
   if (member === 'robot') placeRobot();
   else placeHuman();
+  updateStageAnchor();
   refreshGizmo();
   refreshLines();
 }
@@ -546,7 +564,7 @@ async function ensureRobotScene() {
     loadTotal = store.robotLoadProgress.total;
     robotModel.value = robot;
     robotScene.value?.dispose();
-    const scene = buildRobotScene(robot);
+    const scene = buildRobotScene(robot, sm.getTheme());
     (robot.data.qpos as Float64Array).set(robot.model.qpos0 as Float64Array);
     robot.mujoco.mj_kinematics(robot.model, robot.data);
     scene.update(robot.data);
@@ -555,6 +573,7 @@ async function ensureRobotScene() {
     robotScene.value = scene;
     placeRobot();
     placeHuman();
+    updateStageAnchor();
     refreshGizmo();
     refreshLines();
     frameSmallScene();
@@ -592,16 +611,18 @@ function rebuildSkeleton() {
   skeleton.value?.dispose();
   skeleton.value = null;
   if (!motion.anim || !showHuman.value) {
+    updateStageAnchor();
     refreshLines();
     return;
   }
-  const sk = buildSkeletonView(motion.anim, motion.unitScale);
+  const sk = buildSkeletonView(motion.anim, motion.unitScale, sm.getTheme());
   sk.setFrame(0);
-  sm.scene.add(sk.root);
+  sm.addSkeletonView(sk);
   skeleton.value = sk;
   // Falls back to the motion root if the config root name is briefly out of
   // sync with the loaded motion (e.g. SMPL-X `pelvis` vs a stale `Hips`).
   placeHuman();
+  updateStageAnchor();
   refreshGizmo();
   refreshLines();
 }
@@ -631,9 +652,10 @@ function refreshLines() {
   const positions: number[] = [];
   const colors: number[] = [];
   const tmp = new THREE.Vector3();
+  const isLight = sm.getTheme() === 'light';
   const stageColor: Record<string, THREE.Color> = {
-    stage1: new THREE.Color(0x4fc3f7),
-    stage2: new THREE.Color(0xffb74d),
+    stage1: new THREE.Color(isLight ? 0x1947c2 : 0x4fc3f7),
+    stage2: new THREE.Color(isLight ? 0xd97706 : 0xffb74d),
   };
   const tables: [Record<string, [string, number, number, number[], number[]]>, string][] = [
     [store.config.ik_match_table1, 'stage1'],
@@ -644,7 +666,7 @@ function refreshLines() {
   const color = stageColor[stage];
   const shown = shownMapping.value;
   const hl = shown && shown.stage === stage ? shown.robotBody : null;
-  const white = new THREE.Color(0xffffff);
+  const hlColor = new THREE.Color(isLight ? 0x191c22 : 0xffffff);
   for (const [robotBody, entry] of Object.entries(table)) {
     const humanJoint = entry[0];
     const bodyId = robot.bodyIds.get(robotBody);
@@ -657,7 +679,7 @@ function refreshLines() {
     skeleton.value.getJointWorldPos(jIdx, tmp);
     positions.push(tmp.x, tmp.y, tmp.z);
     // With a mapping highlighted, the others fade back.
-    const c = robotBody === hl ? white : color;
+    const c = robotBody === hl ? hlColor : color;
     const a = robotBody === hl ? 1 : hl ? 0.2 : 0.85;
     colors.push(c.r, c.g, c.b, a, c.r, c.g, c.b, a);
   }
@@ -805,6 +827,7 @@ onMounted(async () => {
   sm.start();
   sm.scene.add(robotMarker, humanMarker);
   unbindTap = onViewportTap(sm.renderer.domElement, onSceneTap);
+  unsubscribeTheme = sm.onThemeChange(() => refreshLines());
   const host = viewportEl.value!;
   host.addEventListener('pointerdown', onArrangePointerDown, true);
   host.addEventListener('pointermove', onArrangePointerMove);
@@ -830,6 +853,8 @@ onDeactivated(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown);
   unbindTap?.();
+  unsubscribeTheme?.();
+  unsubscribeTheme = null;
   gizmo?.dispose();
   clearHideStripTimer();
   skeleton.value?.dispose();

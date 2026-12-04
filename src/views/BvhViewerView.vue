@@ -120,8 +120,8 @@ function rebuildSkeleton() {
   skeleton.value = null;
   selectedJoint.value = null;
   if (!motion.anim) return;
-  const sk = viewport.buildSkeletonView(motion.anim, motion.unitScale);
-  sm.scene.add(sk.root);
+  const sk = viewport.buildSkeletonView(motion.anim, motion.unitScale, sm.getTheme());
+  sm.addSkeletonView(sk);
   skeleton.value = sk;
   hipsIndex.value = resolveMotionRootJoint(motion.anim);
   playback.setMotion(motion.frameCount, motion.fps);
@@ -152,6 +152,7 @@ function applyFrame(frame: number): boolean {
   }
   if (!sm || !viewport || !rootTrack) return changed;
   sk.getJointWorldPos(hipsIndex.value, rootTrack);
+  sm.setAnchor(rootTrack.x, rootTrack.y);
   viewport.followOrbitCamera(sm, rootTrack, playing ? 1 : 0.08);
   sm.setDampingEnabled(!playing);
   return changed;

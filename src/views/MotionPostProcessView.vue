@@ -148,8 +148,8 @@ async function setupPostProcessScene() {
   rawScene.value?.dispose();
   processedScene.value?.dispose();
 
-  const rawObj = buildRobotScene(robot);
-  const procObj = buildRobotScene(robot);
+  const rawObj = buildRobotScene(robot, sm.getTheme());
+  const procObj = buildRobotScene(robot, sm.getTheme());
   sm.addRobotScene(rawObj);
   sm.addRobotScene(procObj);
   rawScene.value = rawObj;
@@ -259,6 +259,9 @@ function applyFrame(f: number): boolean {
     posedMode = viewMode.value;
     posedOutputRef = session.output;
 
+    if (followTarget && sceneManager.value) {
+      sceneManager.value.setAnchor(followTarget[0], followTarget[1]);
+    }
     if (followCamera.value && followTarget && sceneManager.value) {
       const sm = sceneManager.value;
       const ex = followTarget[0] - sm.controls.target.x;

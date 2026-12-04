@@ -91,7 +91,7 @@ async function setupResultScene() {
   robotModel.value = robot;
 
   robotScene.value?.dispose();
-  const scene = buildRobotScene(robot);
+  const scene = buildRobotScene(robot, sm.getTheme());
   sm.addRobotScene(scene);
   robotScene.value = scene;
 
@@ -159,6 +159,7 @@ function applyFrame(f: number): boolean {
     qpos.set(blendedQpos);
     robot.mujoco.mj_kinematics(robot.model, robot.data);
     scene.update(robot.data);
+    sceneManager.value?.setAnchor(qpos[0], qpos[1]);
     if (playing) ghost.value?.updateBlend(result.scaledHuman, frame, result.humanBodyNames.length, result.frameCount);
     else ghost.value?.update(result.scaledHuman, frame, result.humanBodyNames.length);
     posedScene = scene;
